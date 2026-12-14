@@ -1,0 +1,52 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cài thư viện
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Chạy test (gồm cả mã hóa DPAPI trên Windows)
+        run: python -m pytest -q
+
+      - name: Đóng gói bằng PyInstaller
+        run: python -m PyInstaller --noconfirm --clean --windowed --name AppShoppe --collect-submodules app_shoppe --collect-all playwright run.py
+
+      - name: Kiểm tra bản đóng gói
+        shell: pwsh
+        run: |
+          $env:APP_SHOPPE_DATA = "$env:RUNNER_TEMP\selftest"
+          $p = Start-Process -FilePath "dist\AppShoppe\AppShoppe.exe" -ArgumentList "--selftest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content "$env:APP_SHOPPE_DATA\app.log" -ErrorAction SilentlyContinue; exit 1 }
+
+      - name: Nén thành zip
+        shell: pwsh
+        run: Compress-Archive -Path dist\AppShoppe -DestinationPath AppShoppe-windows.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AppShoppe-windows
+          path: AppShoppe-windows.zip
+
+      - name: Tạo Release khi đẩy tag v*
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: AppShoppe-windows.zip

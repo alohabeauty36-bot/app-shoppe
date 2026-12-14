@@ -1,0 +1,74 @@
+"""Điểm khởi động ứng dụng."""
+
+from __future__ import annotations
+
+import logging
+import sys
+from logging.handlers import RotatingFileHandler
+
+from PySide6.QtCore import QLockFile
+from PySide6.QtWidgets import QApplication, QMessageBox
+
+from . import APP_NAME, __version__, paths
+from .db import Database
+
+
+def setup_logging() -> None:
+    handler = RotatingFileHandler(paths.log_path(), maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.addHandler(handler)
+    if sys.stderr is not None:  # bản .exe không có cửa sổ console
+        root.addHandler(logging.StreamHandler())
+
+
+def selftest() -> int:
+    """Kiểm tra nhanh bản đóng gói: Playwright khởi động được và mã hóa hoạt động."""
+    from playwright.sync_api import sync_playwright
+
+    from . import secret
+
+    try:
+        assert secret.decrypt(secret.encrypt("thử")) == "thử"
+        with sync_playwright():
+            pass
+    except Exception:
+        logging.getLogger("app_shoppe").exception("Selftest thất bại")
+        return 2
+    logging.getLogger("app_shoppe").info("Selftest OK")
+    return 0
+
+
+def main() -> int:
+    if "--selftest" in sys.argv:
+        setup_logging()
+        return selftest()
+    setup_logging()
+    log = logging.getLogger("app_shoppe")
+    log.info("Khởi động %s %s, dữ liệu tại %s", APP_NAME, __version__, paths.data_dir())
+
+    app = QApplication(sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setStyle("Fusion")
+
+    # Chỉ cho chạy 1 cửa sổ app trên cùng thư mục dữ liệu, tránh 2 nơi cùng mở 1 profile.
+    lock = QLockFile(str(paths.data_dir() / "app.lock"))
+    if not lock.tryLock(100):
+        QMessageBox.warning(None, APP_NAME, "Ứng dụng đang chạy rồi (cùng thư mục dữ liệu).")
+        return 1
+
+    from .gui.main_window import MainWindow
+
+    db = Database(paths.db_path())
+    window = MainWindow(db)
+    window.show()
+    try:
+        return app.exec()
+    finally:
+        db.close()
+        lock.unlock()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

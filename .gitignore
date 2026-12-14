@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+build/
+dist/
+*.spec
+.pytest_cache/
+
+# Dữ liệu người dùng: profile trình duyệt, database, mật khẩu proxy - KHÔNG đưa lên GitHub
+data/
+*.db
+*.csv
+backup_*.zip

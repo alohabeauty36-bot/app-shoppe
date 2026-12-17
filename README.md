@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.4.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.5.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Tính năng bản 1
 
@@ -45,14 +45,15 @@ Tab **Sản phẩm** → **Nhập Excel**. Cột "Kiểm tra" báo lỗi từng 
 Chọn sản phẩm → **Đăng lên shop...** → tích các shop → **Bắt đầu đăng**. Với mỗi shop, app:
 
 1. Tự mở profile (nếu chưa mở; vẫn kiểm tra proxy trước như bình thường).
-2. Mở trang Thêm sản phẩm, tải ảnh, điền tên và mô tả.
-3. Chờ bạn **chọn Ngành hàng** trong tab đó. Ô giá, kho, cân nặng, kích thước, SKU hiện ra là app điền ngay.
-4. Báo "Đã điền - chờ bấm Lưu". Bạn kiểm tra thuộc tính bắt buộc của ngành hàng (thương hiệu, xuất xứ...) rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app tự bấm.
-5. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp.
+2. Mở trang Thêm sản phẩm. **Bước 1 của Shopee**: tải ảnh (Shopee tự lấy ảnh đầu làm **Ảnh bìa**; nếu ảnh bìa còn trống app tải ảnh đầu vào), điền tên.
+3. Chờ ảnh tải xong rồi tự bấm **Tiếp theo**.
+4. **Bước 2**: Shopee tự gợi ý **Ngành hàng** theo tên (app ghi lại ngành hàng đó để bạn kiểm tra). App điền mô tả, giá, kho, cân nặng, 3 ô kích thước, SKU. Nếu Shopee không gợi ý, app chờ bạn chọn ngành hàng rồi điền tiếp.
+5. App liệt kê các **thuộc tính bắt buộc** còn trống (Thương hiệu, Xuất xứ, Hạn sử dụng...). Bạn điền rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app chỉ tự bấm khi mọi bước đều xong và không còn thuộc tính bắt buộc trống.
+6. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp. (Nếu bạn bấm **Hủy** trên Shopee, trang cũng rời form: hãy kiểm tra lại trong danh sách sản phẩm.)
 
 ### Màn hình Theo dõi đăng (từ 0.4.0)
 
-Tab **Theo dõi đăng** cho thấy mọi lượt đăng và **từng bước** của mỗi lượt: mở trang, đăng nhập, tìm form, tải ảnh, tên, mô tả, ngành hàng, giá, kho, cân nặng, kích thước, SKU, lưu.
+Tab **Theo dõi đăng** cho thấy mọi lượt đăng và **từng bước** của mỗi lượt: mở trang, đăng nhập, tìm form, tải ảnh, tên, bấm Tiếp theo, mô tả, ngành hàng, thuộc tính bắt buộc, giá, kho, cân nặng, kích thước, SKU, lưu.
 
 | Biểu tượng | Ý nghĩa |
 |---|---|
@@ -72,7 +73,7 @@ Tab **Theo dõi đăng** cho thấy mọi lượt đăng và **từng bước** 
 
 ### 4. Khi Shopee đổi giao diện
 
-App tìm ô nhập theo **chữ nhãn** trên trang ("Tên sản phẩm", "Mô tả sản phẩm", "Giá", "Kho hàng", "Cân nặng", "Kích thước đóng gói", "SKU sản phẩm"). Nếu Shopee đổi chữ hoặc bố cục:
+Từ 0.5.0 app tìm ô theo **mã ô cố định** Shopee gắn trong trang (`data-product-edit-field-unique-id`: `name`, `description`, `price`, `stock`, `weight`, `dimension.width/length/height`, `parentSku`, `images`, `promotionImages`, `category`). Không thấy mã ô thì app quay về tìm theo **chữ nhãn** ("Tên sản phẩm", "Giá", "Kho hàng"...). File cấu hình của bản cũ vẫn dùng được: ô `selector` để trống sẽ tự dùng mã ô mới. Nếu Shopee đổi giao diện:
 
 - **File cấu hình form** mở `data/shopee_form.json` để sửa nhãn, đường dẫn trang, hoặc điền `selector` (CSS) cho từng ô. Lưu file là có hiệu lực ở lượt đăng sau, không cần build lại.
 - **Chụp cấu trúc trang**: mở trang Thêm sản phẩm trong profile rồi bấm nút này. App lưu một file zip (ảnh chụp, HTML, danh sách ô nhập) trong `data/diagnostics`. Gửi file này cho người phát triển để chỉnh cấu hình. File có thể chứa thông tin shop, chỉ gửi cho người tin tưởng.

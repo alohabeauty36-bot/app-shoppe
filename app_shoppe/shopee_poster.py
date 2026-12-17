@@ -53,33 +53,56 @@ TEXT_FIELD_SELECTOR = (
     ":not([type=button]):not([type=submit]), textarea, [contenteditable=true], [contenteditable='']"
 )
 
+def _fid(field_id: str, inner: str = "") -> str:
+    """Selector theo thuộc tính ổn định Shopee gắn cho từng ô của form (học từ trang thật, 12/2026)."""
+    sel = f'[data-product-edit-field-unique-id="{field_id}"]'
+    return f"{sel} {inner}" if inner else sel
+
+
 DEFAULT_CONFIG: dict = {
     "add_product_url": "https://banhang.shopee.vn/portal/product/new",
     "new_product_url_marker": "/product/new",
     "login_url_markers": ["/account/signin", "/login", "signin", "accounts.shopee"],
     "page_timeout_ms": 60000,
     "form_ready_timeout_sec": 40,
+    # Từ 12/2026 form có 2 bước: bước 1 chỉ có Ảnh, Ảnh bìa, Tên, GTIN rồi nút "Tiếp theo";
+    # bước 2 mới có Ngành hàng, Mô tả, Giá, Kho, Cân nặng, Kích thước, SKU.
+    "next_buttons": ["Tiếp theo"],
+    "next_wait_sec": 120,      # chờ ảnh tải xong để nút Tiếp theo sáng lên
+    "step2_timeout_sec": 40,   # chờ bước 2 hiện ra sau khi bấm Tiếp theo
     "fields": {
-        "name": {"labels": ["Tên sản phẩm"], "selector": ""},
-        "description": {"labels": ["Mô tả sản phẩm"], "selector": ""},
-        "price": {"labels": ["Giá"], "selector": ""},
-        "stock": {"labels": ["Kho hàng"], "selector": ""},
-        "weight": {"labels": ["Cân nặng (Sau khi đóng gói)", "Cân nặng"], "selector": ""},
+        "name": {"labels": ["Tên sản phẩm"], "selector": _fid("name", "input")},
+        "description": {"labels": ["Mô tả sản phẩm"], "selector": _fid("description", ".ql-editor")},
+        "price": {"labels": ["Giá"], "selector": _fid("price", "input")},
+        "stock": {"labels": ["Kho hàng"], "selector": _fid("stock", "input")},
+        "weight": {"labels": ["Cân nặng (Sau khi đóng gói)", "Cân nặng"], "selector": _fid("weight", "input")},
         "dimensions": {
             "labels": ["Kích thước đóng gói (Phí vận chuyển thực tế sẽ thay đổi nếu bạn nhập sai kích thước)",
                        "Kích thước đóng gói", "Kích thước"],
             "selector": "",
             "order": ["rong", "dai", "cao"],
-            "selectors": {},
+            "selectors": {
+                "rong": _fid("dimension.width", "input"),
+                "dai": _fid("dimension.length", "input"),
+                "cao": _fid("dimension.height", "input"),
+            },
         },
-        "sku": {"labels": ["SKU sản phẩm", "SKU"], "selector": ""},
+        "sku": {"labels": ["SKU sản phẩm", "SKU"], "selector": _fid("parentSku", "input")},
     },
     "images": {
         "labels": ["Hình ảnh sản phẩm", "Ảnh sản phẩm"],
-        "selector": "",
+        "selector": _fid("images", "input[type=file]"),
         "fallback_selector": "input[type=file][accept*='image']",
         "wait_per_image_sec": 1.5,
+        # Khối chứa ảnh: đọc bộ đếm "(3/9)" để biết ảnh đã vào chưa.
+        "box_selector": _fid("images"),
+        # Ảnh bìa: Shopee thường tự lấy ảnh đầu; nếu còn trống "(0/1)" thì app tải ảnh đầu vào.
+        "cover_selector": _fid("promotionImages", "input[type=file]"),
+        "cover_box_selector": _fid("promotionImages"),
     },
+    "category": {"label": "Ngành hàng", "selector": _fid("category"), "text": ""},
+    # Khối thuộc tính (Thương hiệu, Xuất xứ, Hạn sử dụng...): app liệt kê ô bắt buộc để bạn điền.
+    "attributes_selector": _fid("brandAndAttributes"),
     "save_buttons": {
         "show": ["Lưu & Hiển thị", "Lưu và Hiển thị", "Lưu và hiển thị"],
         "hide": ["Lưu & Ẩn", "Lưu và Ẩn", "Lưu và ẩn"],
@@ -92,6 +115,10 @@ def _merge(base: dict, override: dict) -> dict:
     for k, v in (override or {}).items():
         if isinstance(v, dict) and isinstance(out.get(k), dict):
             out[k] = _merge(out[k], v)
+        elif v == "" and isinstance(out.get(k), str) and out[k]:
+            # File cấu hình của bản cũ ghi "selector": "" -> vẫn dùng selector mặc định mới.
+            # (Selector sai hoặc không có trên trang thì app tự quay về tìm theo nhãn.)
+            continue
         else:
             out[k] = v
     return out
@@ -246,6 +273,28 @@ DUMP_CONTROLS_JS = r"""
 """
 
 
+REQUIRED_ATTRS_JS = r"""
+(sel) => {
+  const box = document.querySelector(sel);
+  if (!box) return null;
+  const norm = s => (s || '').replace(/\s+/g, ' ').trim();
+  const out = [];
+  box.querySelectorAll('.edit-row').forEach(row => {
+    const lab = row.querySelector('.edit-label');
+    if (!lab) return;
+    const t = norm(lab.innerText);
+    if (!t.startsWith('*')) return;
+    const name = t.replace(/^[*\s]+/, '').replace(/\s*\d+\s*\/\s*\d+$/, '');
+    const body = norm(row.innerText.slice(lab.innerText.length));
+    const inputs = [...row.querySelectorAll('input:not([type=hidden]):not([type=checkbox]):not([type=radio])')];
+    const empty = /Vui lòng chọn|Vui lòng điền/i.test(body) || (inputs.length > 0 && inputs.every(i => !i.value));
+    out.push({name, empty});
+  });
+  return out;
+}
+"""
+
+
 def _digits(s: str) -> str:
     return re.sub(r"\D", "", s or "")
 
@@ -276,11 +325,19 @@ HINT_SAVE_REJECTED = ("App đã bấm Lưu nhưng Shopee chưa nhận - thườn
 HINT_IMAGES = ("Không tải được ảnh. Hãy tự tải ảnh trong tab. Để lần sau app tự làm: dùng extension, "
                "chọn ảnh bằng tay khi đang ghi (ô ảnh tự được nhận ra).")
 
+HINT_NEXT = ("Shopee chưa cho bấm \"Tiếp theo\" - thường do ảnh chưa tải xong, thiếu ảnh bìa, hoặc tên sản phẩm "
+             "chưa hợp lệ (quá ngắn, có từ cấm). Xem tab, sửa rồi tự bấm Tiếp theo: app sẽ chờ bước 2 hiện ra "
+             "và điền tiếp.")
+HINT_STEP2 = ("Đã bấm \"Tiếp theo\" nhưng Shopee chưa chuyển sang bước 2. Xem tab xem Shopee báo lỗi gì, sửa rồi "
+              "bấm Tiếp theo lại - app vẫn đang chờ.")
+HINT_ATTRS = ("Ngành hàng này có thuộc tính bắt buộc. Điền các ô có dấu * trong phần Thông tin chi tiết "
+              "(chọn từ danh sách của Shopee) trước khi bấm Lưu.")
+
 FIELD_TITLES = {
     "name": "Tên sản phẩm", "description": "Mô tả sản phẩm", "price": "Giá", "stock": "Kho hàng",
     "weight": "Cân nặng", "dimensions": "Kích thước", "sku": "SKU",
 }
-HOW_TEXT = {"selector": "theo vị trí đã học từ extension", "label": "theo nhãn", "for": "theo nhãn",
+HOW_TEXT = {"selector": "theo mã ô cố định", "label": "theo nhãn", "for": "theo nhãn",
             "placeholder": "theo chữ gợi ý trong ô"}
 
 
@@ -299,6 +356,8 @@ class FillResult:
 
     def where(self) -> str:
         how = HOW_TEXT.get(self.how, self.how)
+        if self.how == "selector":
+            return how
         return f"{how} \"{self.label}\"" if self.label else how
 
 
@@ -317,9 +376,13 @@ class FieldFiller:
                 n = await loc.count()
             except Exception:  # selector viết sai
                 n = 0
-            if n:
-                self.info = {"how": "selector", "label": spec["selector"], "count": n, "labels": 1}
-                return [loc.nth(i) for i in range(n)]
+            found = [loc.nth(i) for i in range(n)]
+            if not allow_hidden:
+                # Ô có trong trang nhưng đang ẩn (vd bước 2 chưa mở) thì coi như chưa thấy.
+                found = [f for f in found if await f.is_visible()]
+            if found:
+                self.info = {"how": "selector", "label": spec["selector"], "count": len(found), "labels": 1}
+                return found
         info = await self.page.evaluate(
             FIND_FIELDS_JS, {"key": key, "labels": spec.get("labels", []), "sel": sel, "allowHidden": allow_hidden}
         )
@@ -439,6 +502,7 @@ class FieldFiller:
             image_inputs = [fallback.first]
             how = "ô tải ảnh đầu tiên trên trang"
         target = image_inputs[0]
+        before = await self.box_count(spec.get("box_selector", "")) or 0
         multiple = await target.get_attribute("multiple") is not None
         if multiple:
             await target.set_input_files(images)
@@ -446,9 +510,101 @@ class FieldFiller:
             for img in images:
                 await target.set_input_files(img)
                 await asyncio.sleep(1.0)
+        # Chờ bộ đếm "(n/9)" của Shopee tăng đủ; không đọc được bộ đếm thì chờ theo số ảnh như cũ.
+        loop = asyncio.get_running_loop()
         wait = min(25.0, 2.0 + float(spec.get("wait_per_image_sec", 1.5)) * len(images))
-        await asyncio.sleep(wait)
-        return True, f"Đã chọn {len(images)} ảnh ({how})"
+        deadline = loop.time() + wait
+        counted = None
+        while loop.time() < deadline:
+            counted = await self.box_count(spec.get("box_selector", ""))
+            if counted is not None and counted - before >= len(images):
+                break
+            await asyncio.sleep(0.5)
+        msg = f"Đã chọn {len(images)} ảnh ({how})"
+        if counted is not None:
+            msg += f", Shopee đang có {counted} ảnh"
+        cover = await self.fill_cover(images[0])
+        if cover:
+            msg += ". " + cover
+        return True, msg
+
+    async def _box_text(self, sel: str) -> str | None:
+        if not sel:
+            return None
+        loc = self.page.locator(sel)
+        try:
+            if await loc.count() == 0:
+                return None
+            return _norm_text(await loc.first.inner_text())
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def box_count(self, sel: str) -> int | None:
+        """Đọc bộ đếm kiểu "Thêm hình ảnh (3/9)" trong một khối."""
+        text = await self._box_text(sel)
+        m = re.search(r"\((\d+)\s*/\s*\d+\)", text or "")
+        return int(m.group(1)) if m else None
+
+    async def fill_cover(self, image: str) -> str:
+        """Ảnh bìa (bắt buộc từ 12/2026): Shopee thường tự lấy ảnh đầu, nếu còn trống thì tải ảnh đầu vào."""
+        spec = self.cfg["images"]
+        box = spec.get("cover_box_selector", "")
+        sel = spec.get("cover_selector", "")
+        if not box or not sel:
+            return ""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 6
+        while True:
+            text = await self._box_text(box)
+            if text is None:
+                return ""  # form không có ô ảnh bìa
+            if not re.search(r"\(\s*0\s*/\s*1\s*\)", text):
+                return "Ảnh bìa đã có"
+            if loop.time() > deadline:
+                break
+            await asyncio.sleep(1.0)
+        inp = self.page.locator(sel)
+        if await inp.count() == 0:
+            return "Ảnh bìa còn trống, không thấy ô tải ảnh bìa"
+        await inp.first.set_input_files(image)
+        await asyncio.sleep(2.0)
+        return "Đã tải ảnh đầu làm ảnh bìa"
+
+    async def next_button(self):
+        for name in self.cfg.get("next_buttons") or []:
+            btn = self.page.get_by_role("button", name=name, exact=True)
+            try:
+                n = await btn.count()
+                for i in range(n):
+                    if await btn.nth(i).is_visible():
+                        return btn.nth(i)
+            except Exception:  # noqa: BLE001
+                pass
+        return None
+
+    @staticmethod
+    async def is_clickable(btn) -> bool:
+        try:
+            if not await btn.is_enabled():
+                return False
+            cls = (await btn.get_attribute("class")) or ""
+            return "disabled" not in cls
+        except Exception:  # noqa: BLE001
+            return False
+
+    async def category_text(self) -> str:
+        spec = self.cfg.get("category") or {}
+        text = await self._box_text(spec.get("selector", "")) or ""
+        return text if ">" in text else ""
+
+    async def required_attributes(self) -> list[dict] | None:
+        sel = self.cfg.get("attributes_selector") or ""
+        if not sel:
+            return None
+        try:
+            return await self.page.evaluate(REQUIRED_ATTRS_JS, sel)
+        except Exception:  # noqa: BLE001
+            return None
 
     async def click_save(self, mode: str) -> bool:
         names = self.cfg["save_buttons"].get(mode) or []
@@ -594,6 +750,61 @@ class ShopeePoster:
             self.step(job, key, STEP_ERROR, f"Điền \"{shown}\" {res.where()}: {res.message}", HINT_MISMATCH, shot)
         return res
 
+    async def _go_step2(self, page, filler: FieldFiller, job: int, cfg: dict, opts: PostOptions) -> tuple[bool, int]:
+        """Bước 1 -> bước 2 của form. Trả về (đi tiếp được không, số mục cần kiểm tra)."""
+        loop = asyncio.get_running_loop()
+        desc_spec = cfg["fields"]["description"]
+        if await filler.find("description", desc_spec):
+            self.step(job, "next", STEP_SKIP, "Form một trang, không cần bấm Tiếp theo")
+            return True, 0
+        if await filler.next_button() is None:
+            self.step(job, "next", STEP_SKIP, "Không thấy nút Tiếp theo")
+            return True, 0
+        self.step(job, "next", STEP_RUNNING, "Chờ ảnh tải xong để bấm Tiếp theo")
+        start = loop.time()
+        enable_deadline = start + float(cfg.get("next_wait_sec", 120))
+        step2_timeout = float(cfg.get("step2_timeout_sec", 40))
+        give_up = start + max(opts.wait_fields_minutes * 60, enable_deadline - start + step2_timeout)
+        clicked_at = None
+        warned = False
+        while True:
+            if await filler.find("description", desc_spec):
+                who = "app đã bấm" if clicked_at is not None else "đã sang bước 2"
+                self.step(job, "next", STEP_WARN if warned else STEP_OK,
+                          f"Đã sang bước 2 ({who} Tiếp theo sau {loop.time() - start:.0f} giây)"
+                          + (" - trước đó có chờ lâu, xem lại ảnh/tên trong tab" if warned else ""))
+                return True, 1 if warned else 0
+            if job in self._cancelled:
+                self.step(job, "next", STEP_SKIP, "Đã hủy")
+                self.report(job, JOB_CANCELLED, "Đã hủy")
+                return False, 0
+            now = loop.time()
+            if clicked_at is None:
+                btn = await filler.next_button()
+                if btn is not None and await filler.is_clickable(btn):
+                    await btn.click()
+                    clicked_at = now
+                    self.step(job, "next", STEP_RUNNING, "Đã bấm Tiếp theo, chờ bước 2 hiện ra")
+                elif now > enable_deadline and not warned:
+                    warned = True
+                    shot = await self.screenshot(page, job, "next", btn)
+                    self.step(job, "next", STEP_WAIT,
+                              f"Sau {now - start:.0f} giây nút Tiếp theo vẫn chưa bấm được", HINT_NEXT, shot)
+                    self.report(job, JOB_NEED_CATEGORY, "Shopee chưa cho bấm Tiếp theo - xem tab và sửa ảnh/tên")
+            elif now - clicked_at > step2_timeout:
+                if not warned:
+                    warned = True
+                    shot = await self.screenshot(page, job, "next")
+                    self.step(job, "next", STEP_WAIT, "Đã bấm Tiếp theo nhưng chưa thấy bước 2", HINT_STEP2, shot)
+                    self.report(job, JOB_NEED_CATEGORY, "Shopee chưa sang bước 2 - xem tab")
+                clicked_at = None  # thử bấm lại nếu nút vẫn còn
+            if now > give_up:
+                shot = await self.screenshot(page, job, "next")
+                self.step(job, "next", STEP_ERROR, "Hết thời gian chờ sang bước 2 của form", HINT_STEP2, shot)
+                self.report(job, JOB_ERROR, "Không sang được bước 2 của form - xem Theo dõi đăng")
+                return False, 1
+            await asyncio.sleep(1.0)
+
     async def _run(self, context, p: PostPayload, cfg: dict, opts: PostOptions) -> None:
         job = p.job_id
         loop = asyncio.get_running_loop()
@@ -648,8 +859,16 @@ class ShopeePoster:
         else:
             self.step(job, "images", STEP_SKIP, "Sản phẩm không có ảnh")
 
-        self.report(job, JOB_FILLING, "Điền tên và mô tả")
-        for key, value in (("name", p.name), ("description", p.description)):
+        self.report(job, JOB_FILLING, "Điền tên sản phẩm")
+        for key, value in (("name", p.name), ("next", None), ("description", p.description)):
+            if key == "next":
+                # Form 2 bước: bấm "Tiếp theo" để sang phần Mô tả / Giá / Vận chuyển.
+                ok, step_problems = await self._go_step2(page, filler, job, cfg, opts)
+                problems += step_problems
+                if not ok:
+                    return
+                self.report(job, JOB_FILLING, "Điền mô tả")
+                continue
             self.step(job, key, STEP_RUNNING)
             res = await self._fill_and_report(page, filler, job, key, value)
             if res.status == "missing":
@@ -718,15 +937,36 @@ class ShopeePoster:
                             "Hãy chọn Ngành hàng trong tab này. App sẽ tự điền: " + waiting_for)
                 asked = True
             await asyncio.sleep(opts.poll_sec)
+        category = await filler.category_text()
         if asked and not pending:
-            self.step(job, "category", STEP_OK, "Đã chọn (các ô bán hàng đã hiện ra)")
+            self.step(job, "category", STEP_OK, "Đã chọn" + (f": {category}" if category else
+                                                            " (các ô bán hàng đã hiện ra)"))
         elif not asked:
-            self.step(job, "category", STEP_WAIT, "Nhớ chọn đúng Ngành hàng trước khi Lưu", HINT_CATEGORY)
+            if category:
+                self.step(job, "category", STEP_OK,
+                          f"Shopee tự gợi ý ngành hàng theo tên: {category}. Kiểm tra lại cho đúng trước khi Lưu")
+            else:
+                self.step(job, "category", STEP_WAIT, "Nhớ chọn đúng Ngành hàng trước khi Lưu", HINT_CATEGORY)
+
+        attrs = await filler.required_attributes()
+        attrs_missing = bool(attrs and any(a.get("empty") for a in attrs))
+        if attrs is None:
+            self.step(job, "attributes", STEP_SKIP, "Không thấy khối thuộc tính trên trang")
+        else:
+            empty = [a["name"] for a in attrs if a.get("empty")]
+            names = ", ".join(a["name"] for a in attrs)
+            if empty:
+                self.step(job, "attributes", STEP_WAIT,
+                          "Còn trống (bắt buộc): " + ", ".join(empty), HINT_ATTRS)
+            elif attrs:
+                self.step(job, "attributes", STEP_OK, "Các ô bắt buộc đã có giá trị: " + names)
+            else:
+                self.step(job, "attributes", STEP_OK, "Ngành hàng này không có thuộc tính bắt buộc")
 
         note = f" ({problems} mục cần kiểm tra - xem Theo dõi đăng)" if problems else ""
         marker = cfg["new_product_url_marker"]
         clicked_at = None
-        if opts.auto_save and problems == 0:
+        if opts.auto_save and problems == 0 and not attrs_missing:
             if await filler.click_save(opts.save_mode):
                 clicked_at = loop.time()
                 self.step(job, "save", STEP_RUNNING, "Đã bấm Lưu, đang chờ Shopee xử lý")
@@ -736,7 +976,11 @@ class ShopeePoster:
                 self.step(job, "save", STEP_WAIT, "Không thấy nút Lưu để tự bấm", HINT_SAVE, shot)
                 self.report(job, JOB_FILLED, "Không thấy nút Lưu - hãy tự bấm")
         else:
-            why = " (không tự bấm vì còn mục cần kiểm tra)" if opts.auto_save and problems else ""
+            why = ""
+            if opts.auto_save and problems:
+                why = " (không tự bấm vì còn mục cần kiểm tra)"
+            elif opts.auto_save and attrs_missing:
+                why = " (không tự bấm vì còn thuộc tính bắt buộc trống)"
             self.step(job, "save", STEP_WAIT, "Chờ bạn kiểm tra rồi bấm Lưu" + why, HINT_SAVE)
             self.report(job, JOB_FILLED,
                         "Kiểm tra lại ngành hàng, thuộc tính bắt buộc (thương hiệu...) rồi bấm Lưu" + note)
@@ -751,8 +995,10 @@ class ShopeePoster:
                 self.report(job, JOB_CLOSED, "Tab đã đóng mà chưa thấy lưu sản phẩm")
                 break
             if marker not in page.url:
-                if not asked:
+                if not asked and not category:
                     self.step(job, "category", STEP_OK, "Đã chọn (Shopee đã nhận sản phẩm)")
+                if attrs_missing:
+                    self.step(job, "attributes", STEP_OK, "Đã điền (Shopee đã nhận sản phẩm)")
                 self.step(job, "save", STEP_OK, "Shopee đã nhận sản phẩm (trang đã chuyển khỏi form)")
                 self.report(job, JOB_SAVED, "Trang đã chuyển khỏi form (Shopee đã nhận sản phẩm)" + note)
                 break

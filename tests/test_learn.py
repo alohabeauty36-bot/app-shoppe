@@ -32,7 +32,8 @@ def test_apply_full_recording():
     f = cfg["fields"]
     assert f["name"]["labels"][0] == "Tên hàng hóa" and "Tên sản phẩm" in f["name"]["labels"]
     assert f["name"]["selector"] == 'input[placeholder="Nhập tên"]'
-    assert f["description"]["selector"] == ""  # selector không ổn định -> không dùng
+    # selector không ổn định -> giữ selector mặc định
+    assert f["description"]["selector"] == DEFAULT_CONFIG["fields"]["description"]["selector"]
     assert f["price"]["selector"] == "#price"
     assert f["dimensions"]["selectors"] == {"rong": "#r", "dai": "#d", "cao": "#c"}
     assert cfg["images"]["selector"].startswith('input[type="file"]')
@@ -40,7 +41,8 @@ def test_apply_full_recording():
     assert cfg["add_product_url"] == "https://banhang.shopee.vn/portal/product/new"
     assert cfg["category"]["selector"] == "#cat"
     assert missing == []
-    assert DEFAULT_CONFIG["fields"]["name"]["selector"] == ""  # không sửa cấu hình gốc
+    # không sửa cấu hình gốc
+    assert DEFAULT_CONFIG["fields"]["name"]["selector"] == '[data-product-edit-field-unique-id="name"] input'
 
 
 def test_apply_partial_recording_reports_missing():

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<!-- Mô phỏng form "Thêm 1 sản phẩm mới" của Kênh Người Bán (cấu trúc quan sát 12/2026):
+     bước 1 = ảnh + ảnh bìa + tên + nút "Tiếp theo"; bước 2 = ngành hàng, thuộc tính, mô tả, bán hàng, vận chuyển. -->
+<html lang="vi">
+<head><meta charset="utf-8"><title>Shopee - Kênh Người bán</title>
+<style>.hidden{display:none} .edit-row{margin:8px 0} button[disabled]{opacity:.4}</style></head>
+<body>
+<div id="step1">
+  <div class="edit-row"><div class="edit-label">* Hình ảnh sản phẩm</div>
+    <div data-product-edit-field-unique-id="images">
+      <label><input type="radio" name="ratio" checked> Hình ảnh tỷ lệ 1:1</label>
+      <div class="shopee-image-manager__upload">Thêm hình ảnh (<span id="imgCount">0</span>/9)</div>
+      <input type="file" accept="image/*" multiple id="imgInput" style="display:none">
+    </div></div>
+  <div class="edit-row"><div class="edit-label">* Ảnh bìa</div>
+    <div data-product-edit-field-unique-id="promotionImages"><div id="coverBox">(0/1)</div>
+      <input type="file" accept="image/*" id="coverInput" style="display:none"></div></div>
+  <div class="edit-row"><div class="edit-label">* Tên sản phẩm</div>
+    <div data-product-edit-field-unique-id="name"><input type="text" id="name"
+      placeholder="Tên thương hiệu + Loại sản phẩm + Đặc điểm nổi bật"><span id="nameLen">0/120</span></div></div>
+  <div class="edit-row"><div class="edit-label">Mã sản phẩm</div>
+    <div data-product-edit-field-unique-id="gtinCode"><input type="text" placeholder="Nhập Mã sản phẩm toàn cầu"></div></div>
+  <button type="button">Hủy</button>
+  <button type="button" id="next" class="eds-button eds-button--primary eds-button--disabled" disabled>Tiếp theo</button>
+</div>
+
+<div id="step2" class="hidden">
+  <div data-product-edit-field-unique-id="category" class="product-category-box"><span id="cat"></span></div>
+  <div data-product-edit-field-unique-id="brandAndAttributes">
+    <div class="edit-row"><div class="edit-label edit-title">* Thương hiệu</div>
+      <input type="text" placeholder="Vui lòng điền vào" id="brand"></div>
+    <div class="edit-row"><div class="edit-label edit-title">* Xuất xứ</div><div>Vui lòng chọn</div></div>
+    <div class="edit-row"><div class="edit-label edit-title">Thành phần</div><div>Vui lòng chọn</div></div>
+  </div>
+  <div class="edit-row"><div class="edit-label">* Mô tả sản phẩm</div>
+    <div data-product-edit-field-unique-id="description"><div class="ql-editor ql-blank" contenteditable="true"></div></div></div>
+  <div class="edit-row"><div class="edit-label">* Giá</div>
+    <div data-product-edit-field-unique-id="price"><span>₫</span><input type="text" placeholder="Input"></div></div>
+  <div class="edit-row"><div class="edit-label">* Kho hàng</div>
+    <div data-product-edit-field-unique-id="stock"><input type="text" placeholder="Input" value="0"></div></div>
+  <div class="edit-row"><div class="edit-label">* Cân nặng (Sau khi đóng gói)</div>
+    <div data-product-edit-field-unique-id="weight"><input type="text" placeholder="Input"><span>gr</span></div></div>
+  <div class="edit-row"><div class="edit-label">Kích thước đóng gói (Phí vận chuyển thực tế sẽ thay đổi nếu bạn nhập sai kích thước)</div>
+    <!-- Cố ý xếp Dài trước Rộng: app phải điền theo selector, không theo thứ tự. -->
+    <div data-product-edit-field-unique-id="dimension.length"><input type="text" placeholder="D"></div>
+    <div data-product-edit-field-unique-id="dimension.width"><input type="text" placeholder="R"></div>
+    <div data-product-edit-field-unique-id="dimension.height"><input type="text" placeholder="C"></div></div>
+  <div class="edit-row"><div class="edit-label">SKU sản phẩm</div>
+    <div data-product-edit-field-unique-id="parentSku"><input type="text" placeholder="-"></div></div>
+  <label><input type="checkbox" checked> Tôi đồng ý với Điều khoản và Điều kiện.</label>
+  <button type="button">Hủy</button><button type="button">Lưu &amp; Ẩn</button>
+  <button type="button" id="save">Lưu &amp; Hiển thị</button>
+</div>
+
+<script>
+  const params = new URLSearchParams(location.search);
+  const UPLOAD_MS = Number(params.get('upload_ms') || 1500);
+  window.noAutoCover = params.has('no_auto_cover');
+  if (params.has('no_required_attrs')) {
+    document.querySelectorAll('[data-product-edit-field-unique-id="brandAndAttributes"] .edit-label')
+      .forEach(l => { l.textContent = l.textContent.replace(/^\*\s*/, ''); });
+  }
+  let uploading = 0, images = 0;
+  const $ = id => document.getElementById(id);
+  const refresh = () => {
+    const ok = images > 0 && uploading === 0 && $('name').value.trim().length >= 10 && $('coverBox').textContent !== '(0/1)';
+    $('next').disabled = !ok;
+    $('next').classList.toggle('eds-button--disabled', !ok);
+  };
+  $('imgInput').addEventListener('change', e => {
+    const n = e.target.files.length;
+    images += n; uploading += n; $('imgCount').textContent = images;
+    if (!window.noAutoCover) $('coverBox').textContent = 'đang tải';
+    setTimeout(() => { uploading -= n; refresh(); }, UPLOAD_MS);
+    refresh();
+  });
+  $('coverInput').addEventListener('change', () => { $('coverBox').textContent = 'ảnh bìa'; refresh(); });
+  $('name').addEventListener('input', () => {
+    $('nameLen').textContent = $('name').value.length + '/120';
+    $('cat').textContent = $('name').value ? 'Thực phẩm và đồ uống > Đồ uống > Trà thảo mộc' : '';
+    refresh();
+  });
+  $('next').addEventListener('click', () => { $('step1').classList.add('hidden'); $('step2').classList.remove('hidden'); });
+  $('save').addEventListener('click', () => {
+    window.savedData = {
+      name: $('name').value,
+      description: document.querySelector('.ql-editor').innerText,
+      price: document.querySelector('[data-product-edit-field-unique-id="price"] input').value,
+      stock: document.querySelector('[data-product-edit-field-unique-id="stock"] input').value,
+      weight: document.querySelector('[data-product-edit-field-unique-id="weight"] input').value,
+      w: document.querySelector('[data-product-edit-field-unique-id="dimension.width"] input').value,
+      l: document.querySelector('[data-product-edit-field-unique-id="dimension.length"] input').value,
+      h: document.querySelector('[data-product-edit-field-unique-id="dimension.height"] input').value,
+      sku: document.querySelector('[data-product-edit-field-unique-id="parentSku"] input').value,
+    };
+    history.pushState({}, '', '/portal/product/list/all');
+  });
+</script>
+</body>
+</html>

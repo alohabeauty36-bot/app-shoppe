@@ -1,0 +1,108 @@
+"""Chạy thật ShopeePoster trên trang mô phỏng form 2 bước của Shopee (Chrome headless).
+
+Bỏ qua nếu máy không có trình duyệt cho Playwright.
+"""
+
+import asyncio
+import shutil
+from pathlib import Path
+
+import pytest
+
+from app_shoppe.db import JOB_SAVED, STEP_OK, STEP_WAIT
+from app_shoppe.shopee_poster import DEFAULT_CONFIG, PostOptions, PostPayload, ShopeePoster, _merge
+
+FIXTURE = Path(__file__).parent / "fixtures" / "shopee_form_2step.html"
+FORM_URL = "https://banhang.shopee.vn/portal/product/new"
+
+
+async def _launch(p):
+    tries = [{}, {"channel": "chrome"}, {"channel": "msedge"}]
+    exe = shutil.which("google-chrome") or shutil.which("chromium")
+    if exe:
+        tries.append({"executable_path": exe})
+    for kw in tries:
+        try:
+            return await p.chromium.launch(headless=True, **kw)
+        except Exception:  # noqa: BLE001
+            continue
+    pytest.skip("Không có trình duyệt cho Playwright")
+
+
+async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool):
+    from playwright.async_api import async_playwright
+
+    html = FIXTURE.read_text(encoding="utf-8")
+    images = []
+    for i in range(1, 3):
+        img = tmp_path / f"{i}.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 64)
+        images.append(str(img))
+
+    cfg = _merge(DEFAULT_CONFIG, {"add_product_url": FORM_URL + query, "next_wait_sec": 20,
+                                  "step2_timeout_sec": 10})
+    payload = PostPayload(job_id=1, name="Trà thảo mộc hoa cúc hộp 30 gói x 3g",
+                          description="Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
+                          images=images, price=125000, stock=50, weight_g=120, dims=(10, 15, 5), sku="TRA-01")
+    reports, steps, history = [], {}, []
+
+    def on_step(job, key, status, detail, hint, shot):
+        steps[key] = (status, detail)
+        history.append((key, status, detail))
+
+    poster = ShopeePoster(lambda j, s, n: reports.append((s, n)), on_step)
+    opts = PostOptions(auto_save=auto_save, wait_fields_minutes=0.5, watch_minutes=0.5, poll_sec=0.3)
+
+    async with async_playwright() as p:
+        browser = await _launch(p)
+        context = await browser.new_context()
+        await context.route("https://banhang.shopee.vn/**", lambda route: route.fulfill(
+            status=200, content_type="text/html; charset=utf-8", body=html))
+        task = asyncio.create_task(poster.run_job(context, 1, payload, cfg, opts))
+        saved = page = None
+        for _ in range(300):
+            await asyncio.sleep(0.2)
+            page = poster._pages.get(1) or page
+            if user_saves and page and steps.get("save", ("",))[0] == STEP_WAIT:
+                await page.click("#save")  # người dùng tự bấm Lưu
+                user_saves = False
+            if page and not page.is_closed():
+                saved = await page.evaluate("window.savedData || null") or saved
+            if task.done():
+                break
+        await task
+        await browser.close()
+    return reports, steps, history, saved
+
+
+@pytest.fixture(autouse=True)
+def _data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_SHOPPE_DATA", str(tmp_path / "data"))
+
+
+def test_two_step_form_manual_save(tmp_path):
+    reports, steps, history, saved = asyncio.run(_run_flow(tmp_path, "", auto_save=True, user_saves=True))
+    assert steps["next"][0] == STEP_OK, steps["next"]
+    for key in ("images", "name", "description", "price", "stock", "weight", "dimensions", "sku", "category"):
+        assert steps[key][0] == STEP_OK, (key, steps[key])
+    assert "Trà thảo mộc" in steps["category"][1]
+    # Thương hiệu, Xuất xứ còn trống -> app không tự bấm Lưu, chờ người dùng.
+    waits = [d for k, s, d in history if k == "attributes" and s == STEP_WAIT]
+    assert waits and "Thương hiệu" in waits[0] and "Xuất xứ" in waits[0] and "Thành phần" not in waits[0]
+    assert any(k == "save" and s == STEP_WAIT and "thuộc tính" in d for k, s, d in history)
+    assert steps["attributes"][0] == STEP_OK and steps["save"][0] == STEP_OK
+    assert saved == {"name": "Trà thảo mộc hoa cúc hộp 30 gói x 3g",
+                     "description": "Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
+                     "price": "125000", "stock": "50", "weight": "120", "w": "10", "l": "15", "h": "5",
+                     "sku": "TRA-01"}
+    assert reports[-1][0] == JOB_SAVED
+
+
+def test_two_step_form_cover_fallback_and_auto_save(tmp_path):
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_auto_cover=1&no_required_attrs=1", auto_save=True, user_saves=False))
+    assert "ảnh bìa" in steps["images"][1].lower()
+    assert steps["attributes"][0] == STEP_OK
+    assert saved and saved["price"] == "125000"
+    assert reports[-1][0] == JOB_SAVED
+    assert any(k == "save" and "Đã bấm Lưu" in d for k, s, d in history)  # app tự bấm Lưu

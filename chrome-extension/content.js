@@ -95,8 +95,29 @@
   }
   const quote = (v) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 
+  // Shopee gắn mã cố định cho từng ô của form (vd data-product-edit-field-unique-id="price").
+  const FIELD_ID_ATTR = "data-product-edit-field-unique-id";
+  const FIELD_ID_TAGS = {
+    name: "name", description: "description", price: "price", stock: "stock", weight: "weight",
+    parentSku: "sku", "dimension.width": "dim_rong", "dimension.length": "dim_dai",
+    "dimension.height": "dim_cao", images: "images", category: "category",
+    promotionImages: "", video: "",  // ảnh bìa, video: không phải ô Ảnh sản phẩm
+  };
+  function fieldIdOf(el) {
+    const box = el.closest && el.closest(`[${FIELD_ID_ATTR}]`);
+    return box ? box.getAttribute(FIELD_ID_ATTR) : "";
+  }
+
   function selectorFor(el) {
     const tag = el.tagName.toLowerCase();
+    const fid = fieldIdOf(el);
+    if (fid) {
+      const inner = isFile(el) ? 'input[type="file"]' : el.classList.contains("ql-editor") ? ".ql-editor" : tag;
+      const box = `[${FIELD_ID_ATTR}="${quote(fid)}"]`;
+      for (const sel of [`${box} ${inner}`, box]) {
+        if (uniq(sel) && (sel !== box || document.querySelector(box) === el)) return { selector: sel, stable: true };
+      }
+    }
     if (el.id && !/\d{4,}|[0-9a-f]{8,}|^\d/i.test(el.id) && uniq("#" + CSS.escape(el.id))) {
       return { selector: "#" + CSS.escape(el.id), stable: true };
     }
@@ -162,6 +183,8 @@
   }
 
   function guessTag(el, desc) {
+    const fid = fieldIdOf(el);
+    if (fid && fid in FIELD_ID_TAGS) return FIELD_ID_TAGS[fid] || null;
     if (isFile(el)) {
       const acc = (el.getAttribute("accept") || "").toLowerCase();
       if (!acc || acc.includes("image") || acc.includes(".jpg") || acc.includes(".png")) {

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "App Shoppe - Học thao tác đăng sản phẩm",
   "short_name": "App Shoppe Học",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Ghi lại cách bạn tự đăng sản phẩm trên Kênh Người Bán Shopee để App Shoppe điền form đúng hơn.",
   "permissions": ["storage", "activeTab"],
   "host_permissions": ["https://banhang.shopee.vn/*"],

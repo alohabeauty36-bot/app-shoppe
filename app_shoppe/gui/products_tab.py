@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import learn
 from .. import products as prod
 from ..shopee_poster import config_path, load_config
 from .dialogs import ask_yes_no
@@ -81,6 +82,11 @@ class ProductsTab(QWidget):
         act("Chụp cấu trúc trang", self.diagnose,
             "Lưu ảnh chụp và cấu trúc trang Shopee đang mở, để chỉnh lại cách điền khi Shopee đổi giao diện")
         act("File cấu hình form", self.open_config)
+        tb.addSeparator()
+        act("🎓 Học từ extension", self.learn_from_extension,
+            "Nhập file ghi thao tác từ extension Chrome để app điền form giống cách bạn làm")
+        act("Thư mục extension", self.open_extension_folder,
+            "Mở thư mục extension để cài vào Chrome (chrome://extensions → Tải tiện ích đã giải nén)")
 
         self.search = QLineEdit()
         self.search.setPlaceholderText("Tìm sản phẩm...")
@@ -361,3 +367,35 @@ class ProductsTab(QWidget):
     def open_config(self) -> None:
         load_config()  # tạo file nếu chưa có
         _open_path(config_path())
+
+    def learn_from_extension(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Chọn file ghi thao tác (ghi_thao_tac_shopee_....json)", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            learned, missing, backup = learn.learn_from_file(path)
+        except learn.RecordingError as exc:
+            QMessageBox.warning(self, "Học từ extension", str(exc))
+            return
+        msg = "Đã cập nhật cách điền form:\n- " + "\n- ".join(learned or ["(không có gì mới)"])
+        if missing:
+            msg += ("\n\nChưa có trong bản ghi (vẫn dùng cách cũ):\n- " + "\n- ".join(missing)
+                    + "\n\nCó thể ghi thêm: bấm 'Ghi tiếp' trên extension, bấm vào các ô đó và chọn 'Ô này là...'.")
+        msg += f"\n\nCấu hình cũ đã lưu tại: {backup.name}"
+        QMessageBox.information(self, "Học từ extension", msg)
+
+    def open_extension_folder(self) -> None:
+        folder = learn.extension_dir()
+        if not folder.is_dir():
+            QMessageBox.warning(self, "Thư mục extension", f"Không thấy thư mục: {folder}")
+            return
+        QMessageBox.information(
+            self, "Cài extension",
+            "Cách cài vào Chrome (làm một lần):\n"
+            "1. Mở Chrome, vào địa chỉ chrome://extensions\n"
+            "2. Bật 'Chế độ dành cho nhà phát triển' (góc trên bên phải)\n"
+            "3. Bấm 'Tải tiện ích đã giải nén' và chọn thư mục vừa mở\n\n"
+            "Có thể cài trong Chrome thường của bạn, hoặc trong cửa sổ Chrome của một profile do app mở.",
+        )
+        _open_path(folder)

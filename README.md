@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.2.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.3.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Tính năng bản 1
 
@@ -61,6 +61,29 @@ App tìm ô nhập theo **chữ nhãn** trên trang ("Tên sản phẩm", "Mô t
 
 - **File cấu hình form** mở `data/shopee_form.json` để sửa nhãn, đường dẫn trang, hoặc điền `selector` (CSS) cho từng ô. Lưu file là có hiệu lực ở lượt đăng sau, không cần build lại.
 - **Chụp cấu trúc trang**: mở trang Thêm sản phẩm trong profile rồi bấm nút này. App lưu một file zip (ảnh chụp, HTML, danh sách ô nhập) trong `data/diagnostics`. Gửi file này cho người phát triển để chỉnh cấu hình. File có thể chứa thông tin shop, chỉ gửi cho người tin tưởng.
+
+## Extension Chrome "Học thao tác đăng sản phẩm" (từ 0.3.0)
+
+Extension ghi lại cách bạn **tự tay** đăng một sản phẩm trên Kênh Người Bán. App dùng bản ghi đó để biết chính xác ô nào là Tên, Giá, Kho, Cân nặng, Kích thước... trên giao diện Shopee hiện tại.
+
+### Cài (một lần)
+
+1. Lấy thư mục `chrome-extension`: có sẵn trong thư mục app (`dist\AppShoppe\chrome-extension`), hoặc tải `AppShoppe-extension.zip` ở trang Release rồi giải nén. Trong app: tab Sản phẩm → **Thư mục extension**.
+2. Mở Chrome, vào `chrome://extensions`.
+3. Bật **Chế độ dành cho nhà phát triển** (góc trên bên phải).
+4. Bấm **Tải tiện ích đã giải nén** và chọn thư mục `chrome-extension`.
+
+Có thể cài trong Chrome thường, hoặc trong cửa sổ Chrome của một profile do app mở (từ 0.3.0 app cho phép extension trong profile).
+
+### Ghi thao tác
+
+1. Mở trang **Thêm sản phẩm** trên Kênh Người Bán, đã đăng nhập.
+2. Bấm biểu tượng extension → **Bắt đầu ghi**. Góc phải trang hiện bảng "App Shoppe đang ghi" (kéo thanh tiêu đề để di chuyển).
+3. Đăng một sản phẩm bằng tay như bình thường. Mỗi lần bấm vào một ô, bảng nổi cho biết extension đoán ô đó là gì ("tự nhận"). Nếu sai hoặc chưa nhận ra, chọn lại ở **"Ô này là..."**. Cần gán đủ: Tên, Mô tả, Ảnh, Ngành hàng, Giá, Kho, Cân nặng, 3 ô Rộng/Dài/Cao, nút Lưu.
+4. Bấm **Lưu** trên Shopee. Sau đó trên extension bấm **Dừng ghi** → **Xuất file cho App Shoppe** (file `ghi_thao_tac_shopee_....json`).
+5. Trong app: tab Sản phẩm → **Học từ extension** → chọn file vừa xuất. App báo đã học được ô nào, còn thiếu ô nào. Cấu hình cũ được lưu trong `data/recordings`.
+
+Extension chỉ chạy trên `banhang.shopee.vn`, không ghi gì ở trang đăng nhập/xác minh và không ghi mật khẩu. Bản ghi chỉ nằm trong Chrome của bạn cho tới khi bạn xuất file.
 
 ## Cài đặt và chạy (từ mã nguồn)
 
@@ -130,11 +153,13 @@ app_shoppe/
   browser.py        BrowserManager: mở/đóng trình duyệt bằng Playwright (luồng nền asyncio)
   secret.py         mã hóa mật khẩu (DPAPI)
   csv_io.py         nhập/xuất CSV
+  learn.py          học cách điền form từ file ghi thao tác của extension
   products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước, kiểm tra
   shopee_poster.py  điền form Thêm sản phẩm trên Kênh Người Bán, chụp cấu trúc trang
   backup.py         sao lưu zip
   gui/main_window.py, gui/dialogs.py   giao diện PySide6 (tab Profile)
   gui/products_tab.py, gui/product_dialogs.py, gui/history_tab.py, gui/posting.py   đăng sản phẩm
+chrome-extension/   extension Chrome ghi thao tác (Manifest V3)
 tests/              pytest
 ```
 

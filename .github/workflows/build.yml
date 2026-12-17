@@ -36,17 +36,24 @@ jobs:
           $p = Start-Process -FilePath "dist\AppShoppe\AppShoppe.exe" -ArgumentList "--selftest" -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content "$env:APP_SHOPPE_DATA\app.log" -ErrorAction SilentlyContinue; exit 1 }
 
-      - name: Nén thành zip
+      - name: Nén thành zip (kèm thư mục extension Chrome)
         shell: pwsh
-        run: Compress-Archive -Path dist\AppShoppe -DestinationPath AppShoppe-windows.zip
+        run: |
+          Copy-Item -Recurse chrome-extension dist\AppShoppe\chrome-extension
+          Compress-Archive -Path dist\AppShoppe -DestinationPath AppShoppe-windows.zip
+          Compress-Archive -Path chrome-extension -DestinationPath AppShoppe-extension.zip
 
       - uses: actions/upload-artifact@v4
         with:
           name: AppShoppe-windows
-          path: AppShoppe-windows.zip
+          path: |
+            AppShoppe-windows.zip
+            AppShoppe-extension.zip
 
       - name: Tạo Release khi đẩy tag v*
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: AppShoppe-windows.zip
+          files: |
+            AppShoppe-windows.zip
+            AppShoppe-extension.zip

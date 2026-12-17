@@ -64,6 +64,7 @@ DEFAULT_CONFIG: dict = {
                        "Kích thước đóng gói", "Kích thước"],
             "selector": "",
             "order": ["rong", "dai", "cao"],
+            "selectors": {},
         },
         "sku": {"labels": ["SKU sản phẩm", "SKU"], "selector": ""},
     },
@@ -244,8 +245,12 @@ class FieldFiller:
     async def find(self, key: str, spec: dict, sel: str = TEXT_FIELD_SELECTOR, allow_hidden: bool = False):
         if spec.get("selector"):
             loc = self.page.locator(spec["selector"])
-            n = await loc.count()
-            return [loc.nth(i) for i in range(n)]
+            try:
+                n = await loc.count()
+            except Exception:  # selector viết sai
+                n = 0
+            if n:
+                return [loc.nth(i) for i in range(n)]
         count = await self.page.evaluate(
             FIND_FIELDS_JS, {"key": key, "labels": spec.get("labels", []), "sel": sel, "allowHidden": allow_hidden}
         )
@@ -285,11 +290,29 @@ class FieldFiller:
 
     async def fill_dimensions(self, dims: tuple[int, int, int]) -> tuple[str, str]:
         spec = self.cfg["fields"]["dimensions"]
+        values = dict(zip(("rong", "dai", "cao"), dims))
+        learned = spec.get("selectors") or {}
+        if all(learned.get(k) for k in values):
+            # Đã học selector cho từng ô từ extension.
+            locs = {k: self.page.locator(learned[k]).first for k in values}
+            try:
+                found = all([await loc.count() for loc in locs.values()])
+            except Exception:
+                found = False
+            if found:
+                bad = []
+                for k, loc in locs.items():
+                    ok, _ = await self.set_value(loc, str(values[k]), numeric=True)
+                    if not ok:
+                        bad.append(k)
+                if not bad:
+                    return "ok", ""
+                if len(bad) < 3:
+                    return "mismatch", "Chưa điền được kích thước: " + ", ".join(bad)
         fields = await self.find("dimensions", spec)
         fields = [f for f in fields if await f.is_visible()]
         if len(fields) < 3:
             return "missing", ""
-        values = dict(zip(("rong", "dai", "cao"), dims))
         # Ưu tiên khớp theo placeholder R/D/C (Rộng/Dài/Cao), không được thì theo thứ tự cấu hình.
         mapping: dict[str, object] = {}
         for f in fields:

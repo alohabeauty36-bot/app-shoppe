@@ -128,6 +128,9 @@ class BrowserManager:
                     user_data_dir=str(user_data_dir),
                     headless=False,
                     no_viewport=True,  # để cửa sổ co giãn như Chrome bình thường
+                    # Playwright mặc định tắt extension; bật lại để cài được extension
+                    # "Học thao tác" (chrome://extensions -> Tải tiện ích đã giải nén).
+                    ignore_default_args=["--disable-extensions"],
                 )
                 if ch != "chromium":
                     kwargs["channel"] = ch

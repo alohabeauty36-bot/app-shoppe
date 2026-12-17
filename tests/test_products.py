@@ -1,0 +1,130 @@
+import pytest
+from openpyxl import Workbook
+
+from app_shoppe import products as prod
+from app_shoppe.db import JOB_CANCELLED, JOB_FILLED, JOB_SAVED, Database
+
+
+@pytest.mark.parametrize("text, grams", [
+    ("100 gam", 100), ("100g", 100), ("100 gr", 100), ("0,5 kg", 500), ("1.5kg", 1500),
+    ("1.000 g", 1000), (250, 250), (99.6, 100), ("Trọng lượng: 90 gram", 90), ("500mg", None),
+    ("", None), ("abc", None), (0, None),
+])
+def test_parse_weight(text, grams):
+    # 500mg = 0.5g -> làm tròn 0 -> không hợp lệ
+    assert prod.parse_weight_grams(text) == grams
+
+
+@pytest.mark.parametrize("text, dims", [
+    ("10 x 15 x 5", (10, 15, 5)), ("10x15x5 cm", (10, 15, 5)), ("10*15*5", (10, 15, 5)),
+    ("10 × 15 × 5", (10, 15, 5)), ("10,5 x 15 x 5", (11, 15, 5)), ("100 x 150 x 50 mm", (10, 15, 5)),
+    ("10cm x 15cm x 5cm", (10, 15, 5)), ("10 x 15", None), ("", None), ("a x b x c", None),
+])
+def test_parse_dimensions(text, dims):
+    assert prod.parse_dimensions_cm(text) == dims
+
+
+@pytest.mark.parametrize("value, result", [
+    ("150.000đ", 150000), ("150,000", 150000), (125000, 125000), (125000.0, 125000), ("", None), (None, None),
+])
+def test_parse_int(value, result):
+    assert prod.parse_int(value) == result
+
+
+def test_normalize_folder():
+    assert prod.normalize_folder('"D:\\Anh\\SP 1"') == "D:\\Anh\\SP 1"
+    assert prod.normalize_folder("file:///D:/Anh/SP%201") == "D:/Anh/SP 1"
+    assert prod.normalize_folder("file:///home/u/anh") == "/home/u/anh"
+
+
+def _make_images(folder, names):
+    folder.mkdir(parents=True, exist_ok=True)
+    for n in names:
+        (folder / n).write_bytes(b"\x89PNG fake")
+    return folder
+
+
+def test_list_images_natural_order(tmp_path):
+    f = _make_images(tmp_path / "a", ["10.jpg", "2.png", "1.JPG", "ghi_chu.txt", "3.webp"])
+    assert [p.name for p in prod.list_images(str(f))] == ["1.JPG", "2.png", "10.jpg"]
+
+
+def test_compose_and_validate(tmp_path):
+    folder = _make_images(tmp_path / "img", [f"{i}.jpg" for i in range(12)])
+    p = prod.Product(name="Trà thảo mộc ABC hộp 30 gói", description="Mô tả", ingredients="Hoa cúc",
+                     pack_spec="30 gói x 3 gam", image_folder=str(folder), weight_text="100 gam",
+                     size_text="10x15x5")
+    assert p.full_description() == "Mô tả\n\nThành phần: Hoa cúc\nQuy cách: 30 gói x 3 gam"
+    issues = prod.validate(p)
+    assert not prod.has_errors(issues)
+    msgs = " ".join(i.message for i in issues)
+    assert "chỉ đăng 9 ảnh" in msgs and "giá" in msgs
+    assert not any("giá" in i.message for i in prod.validate(p, default_price=1000, default_stock=1))
+
+    bad = prod.Product(name="x" * 130, description="", image_folder=str(tmp_path / "khong_co"),
+                       weight_text="nặng")
+    errs = [i.message for i in prod.validate(bad) if i.level == "error"]
+    assert len(errs) == 4  # tên dài, thiếu mô tả, không thấy thư mục, trọng lượng
+
+
+def test_read_excel_with_header_and_hyperlink(tmp_path):
+    folder = _make_images(tmp_path / "anh sp1", ["1.jpg"])
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Tên sản phẩm", "Mô tả", "Thành phần", "Quy cách", "Thư mục ảnh", "Trọng lượng",
+               "Kích thước", "Ghi chú nội bộ", "Giá", "Kho"])
+    ws.append(["Sản phẩm một dài", "Mô tả 1", "TP1", "30 gói x 3 gam", "bấm vào đây", "100 gam",
+               "10 x 15 x 5", "abc", "125.000", 50])
+    ws["E2"].hyperlink = folder.as_uri()
+    ws.append([None, None])
+    ws.append(["", "thiếu tên"])
+    ws.append(["Sản phẩm hai dài", "Mô tả 2", "", "", str(folder), 0.25, "1x2x3"])
+    path = tmp_path / "sp.xlsx"
+    wb.save(path)
+
+    res = prod.read_excel(path)
+    assert [p.name for p in res.products] == ["Sản phẩm một dài", "Sản phẩm hai dài"]
+    assert len(res.errors) == 1 and "Dòng 4" in res.errors[0]
+    p1, p2 = res.products
+    assert prod.normalize_folder(p1.image_folder) == p1.image_folder
+    assert len(p1.images()) == 1, p1.image_folder
+    assert (p1.price, p1.stock, p1.weight_grams, p1.dimensions_cm) == (125000, 50, 100, (10, 15, 5))
+    assert p2.price is None and p2.weight_text == "0.25" and p2.source_row == 5
+
+
+def test_read_excel_positional_without_header(tmp_path):
+    wb = Workbook()
+    wb.active.append(["SP không tiêu đề", "MT", "TP", "QC", "D:\\x", "100", "1x1x1", 99000, 7, "SKU1"])
+    path = tmp_path / "b.xlsx"
+    wb.save(path)
+    p = prod.read_excel(path).products[0]
+    assert (p.price, p.stock, p.sku) == (99000, 7, "SKU1")
+
+
+def test_template_roundtrip(tmp_path):
+    path = tmp_path / "mau.xlsx"
+    prod.write_template(path)
+    res = prod.read_excel(path)
+    assert len(res.products) == 1 and res.products[0].price == 125000 and res.products[0].sku == "TRA-ABC-30"
+
+
+def test_db_products_and_jobs(tmp_path):
+    db = Database(tmp_path / "t.db")
+    p = db.add_product(prod.Product(name="A sản phẩm", description="d", weight_text="100 g", price=1000))
+    assert db.get_product(p.id).price == 1000
+    p.stock = 5
+    db.update_product(p)
+    assert db.list_products()[0].stock == 5
+
+    j1 = db.create_job(p.id, 7, p.name, "Shop 7")
+    j2 = db.create_job(p.id, 8, p.name, "Shop 8")
+    db.update_job(j1, JOB_SAVED, "ok")
+    db.update_job(j2, JOB_FILLED)
+    assert db.saved_pairs() == {(p.id, 7)}
+    db.interrupt_active_jobs()
+    assert db.get_job(j2)["status"] == JOB_CANCELLED
+    db.clear_finished_jobs()
+    assert db.list_jobs() == []
+    db.delete_product(p.id)
+    assert db.list_products() == []
+    db.close()

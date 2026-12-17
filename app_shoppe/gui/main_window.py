@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -54,6 +55,7 @@ class _Signals(QObject):
     opened = Signal(int, str)
     closed = Signal(int)
     open_failed = Signal(int, str)
+    open_aborted = Signal(int, str)  # không mở được (proxy lỗi, lỗi trình duyệt, bị hủy khỏi hàng chờ)
 
 
 class MainWindow(QMainWindow):
@@ -94,7 +96,6 @@ class MainWindow(QMainWindow):
         tb = QToolBar("Thao tác")
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        self.addToolBar(tb)
 
         def act(text, slot, shortcut=None, tip=None):
             a = QAction(text, self)
@@ -179,11 +180,24 @@ class MainWindow(QMainWindow):
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.itemSelectionChanged.connect(self._update_actions)
 
-        central = QWidget()
-        layout = QVBoxLayout(central)
+        profile_page = QWidget()
+        layout = QVBoxLayout(profile_page)
+        layout.addWidget(tb)
         layout.addLayout(filters)
         layout.addWidget(self.table)
-        self.setCentralWidget(central)
+
+        from .history_tab import HistoryTab
+        from .posting import PostingController
+        from .products_tab import ProductsTab
+
+        self.posting = PostingController(self)
+        self.products_tab = ProductsTab(self)
+        self.history_tab = HistoryTab(self)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(profile_page, "Profile / Shop")
+        self.tabs.addTab(self.products_tab, "Sản phẩm")
+        self.tabs.addTab(self.history_tab, "Lịch sử đăng")
+        self.setCentralWidget(self.tabs)
 
         self.summary_label = QLabel()
         self.statusBar().addPermanentWidget(self.summary_label)
@@ -482,17 +496,24 @@ class MainWindow(QMainWindow):
             else:
                 self.preparing.discard(pid)
                 self.status(f"Không mở {self.profiles[pid].name}: proxy lỗi - {result.error}", 15000)
+                self.signals.open_aborted.emit(pid, f"Proxy lỗi: {result.error}")
         if not self.checking:
             self.status("Đã kiểm tra xong proxy.")
         self.schedule_refresh()
 
     # ================================================================== mở/đóng trình duyệt
     def open_selected(self) -> None:
-        ids = [i for i in self.selected_ids()
-               if not self.browser.is_open(i) and not self.browser.is_busy(i)
-               and i not in self.preparing and i not in self.open_queue]
+        self.open_ids(self.selected_ids())
+
+    def is_opening(self, pid: int) -> bool:
+        return pid in self.preparing or pid in self.open_queue or self.browser.is_busy(pid)
+
+    def open_ids(self, requested: list[int]) -> list[int]:
+        """Mở các profile (có hỏi xác nhận nếu cần). Trả về các profile đã mở hoặc đang được mở."""
+        already = [i for i in requested if self.browser.is_open(i) or self.is_opening(i)]
+        ids = [i for i in requested if i in self.profiles and i not in already]
         if not ids:
-            return
+            return already
         no_proxy = [i for i in ids if self.profiles[i].proxy is None]
         if no_proxy:
             names = ", ".join(self.profiles[i].name for i in no_proxy[:5])
@@ -511,12 +532,13 @@ class MainWindow(QMainWindow):
         if bad:
             QMessageBox.warning(self, "Không mở được", "\n".join(bad))
         if not ids:
-            return
+            return already
         was_idle = not self.open_queue and not self.open_timer.isActive()
         self.open_queue.extend(ids)
         if was_idle:
             self._process_open_queue()
         self.schedule_refresh()
+        return already + ids
 
     def _process_open_queue(self) -> None:
         if not self.open_queue:
@@ -551,6 +573,8 @@ class MainWindow(QMainWindow):
         except BrowserError as exc:
             self.preparing.discard(pid)
             self.status(f"{p.name}: {exc}")
+            if not self.browser.is_open(pid):
+                self.signals.open_aborted.emit(pid, str(exc))
             return
 
         def done(f: Future) -> None:
@@ -575,6 +599,7 @@ class MainWindow(QMainWindow):
         self.preparing.discard(pid)
         name = self.profiles[pid].name if pid in self.profiles else f"#{pid}"
         log.error("Mở %s thất bại: %s", name, message)
+        self.signals.open_aborted.emit(pid, message)
         QMessageBox.warning(self, "Không mở được trình duyệt", f"{name}\n\n{message}")
         self.schedule_refresh()
 
@@ -585,6 +610,8 @@ class MainWindow(QMainWindow):
 
     def close_selected(self) -> None:
         ids = self.selected_ids()
+        for pid in [i for i in self.open_queue if i in ids]:
+            self.signals.open_aborted.emit(pid, "Đã hủy mở profile")
         self.open_queue = [i for i in self.open_queue if i not in ids]
         for pid in ids:
             if self.browser.is_open(pid):
@@ -592,6 +619,8 @@ class MainWindow(QMainWindow):
         self.schedule_refresh()
 
     def close_all(self) -> None:
+        for pid in self.open_queue:
+            self.signals.open_aborted.emit(pid, "Đã hủy mở profile")
         self.open_queue.clear()
         self.open_timer.stop()
         for pid in self.browser.open_ids():
@@ -699,8 +728,10 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         opened = self.browser.open_ids()
-        if opened:
-            ok, _ = ask_yes_no(self, "Thoát", f"Đang mở {len(opened)} trình duyệt. Đóng tất cả và thoát?")
+        active_jobs = self.posting.active_count()
+        if opened or active_jobs:
+            extra = f"\nCòn {active_jobs} lượt đăng sản phẩm chưa xong." if active_jobs else ""
+            ok, _ = ask_yes_no(self, "Thoát", f"Đang mở {len(opened)} trình duyệt.{extra}\nĐóng tất cả và thoát?")
             if not ok:
                 event.ignore()
                 return
@@ -708,6 +739,7 @@ class MainWindow(QMainWindow):
         self.open_queue.clear()
         self.statusBar().showMessage("Đang đóng trình duyệt...")
         self.setCursor(Qt.CursorShape.WaitCursor)
+        self.posting.shutdown()
         self.browser.shutdown()
         self.executor.shutdown(wait=False, cancel_futures=True)
         event.accept()

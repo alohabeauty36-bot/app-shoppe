@@ -81,6 +81,21 @@ class BrowserManager:
         with self._state_lock:
             return self._contexts.get(profile_id)
 
+    def submit(self, coro) -> Future:
+        """Chạy một coroutine trên luồng Playwright."""
+        return self._submit(coro)
+
+    def run_with_context(self, profile_id: int, fn) -> Future:
+        """Chạy ``await fn(context)`` của profile đang mở trên luồng Playwright."""
+        async def _run():
+            with self._state_lock:
+                context = self._contexts.get(profile_id)
+            if context is None:
+                raise BrowserError("Profile chưa mở.")
+            return await fn(context)
+
+        return self._submit(_run())
+
     # ------------------------------------------------------------ mở
     def open_profile(
         self,

@@ -1,0 +1,355 @@
+"""Sản phẩm: đọc file Excel, chuẩn hóa dữ liệu và kiểm tra trước khi đăng.
+
+File Excel (.xlsx), dữ liệu bắt đầu từ dòng 2 nếu dòng 1 là tiêu đề:
+  Cột 1  Tên sản phẩm
+  Cột 2  Mô tả sản phẩm
+  Cột 3  Thành phần
+  Cột 4  Quy cách hộp (vd: 30 gói x 3 gam)
+  Cột 5  Đường dẫn thư mục ảnh trên máy (vd: D:\\Anh\\SP01)
+  Cột 6  Trọng lượng 1 hộp (vd: 100 gam, 0,5 kg)
+  Cột 7  Kích thước hộp rộng x dài x cao (vd: 10 x 15 x 5 cm)
+Cột thêm (không bắt buộc): Giá, Kho hàng, SKU - theo thứ tự cột 8, 9, 10,
+hoặc đặt tiêu đề "Giá", "Kho", "SKU" ở bất kỳ cột nào sau cột 7.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import unicodedata
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import unquote
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
+MAX_IMAGES = 9
+NAME_MAX = 120
+NAME_MIN = 10
+DESC_MAX = 3000
+
+
+@dataclass
+class Product:
+    id: int | None = None
+    name: str = ""
+    description: str = ""
+    ingredients: str = ""
+    pack_spec: str = ""
+    image_folder: str = ""
+    weight_text: str = ""
+    size_text: str = ""
+    price: int | None = None
+    stock: int | None = None
+    sku: str = ""
+    source_row: int = 0
+    created_at: str = ""
+
+    @property
+    def weight_grams(self) -> int | None:
+        return parse_weight_grams(self.weight_text)
+
+    @property
+    def dimensions_cm(self) -> tuple[int, int, int] | None:
+        return parse_dimensions_cm(self.size_text)
+
+    def images(self) -> list[Path]:
+        return list_images(self.image_folder)
+
+    def full_description(self) -> str:
+        return compose_description(self.description, self.ingredients, self.pack_spec)
+
+
+@dataclass
+class Issue:
+    level: str  # "error" | "warn"
+    message: str
+
+
+@dataclass
+class ExcelResult:
+    products: list[Product] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+
+# ------------------------------------------------------------------ chuẩn hóa
+def _text(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value).strip()
+
+
+def _number(s: str) -> float | None:
+    """Đọc số kiểu Việt Nam: '0,5' -> 0.5 ; '1.000' -> 1000 ; '1.5' -> 1.5."""
+    s = s.strip()
+    if not s:
+        return None
+    if re.fullmatch(r"\d{1,3}([.,]\d{3})+", s):  # phân cách hàng nghìn
+        return float(re.sub(r"[.,]", "", s))
+    s = s.replace(",", ".")
+    try:
+        return float(s)
+    except ValueError:
+        return None
+
+
+def parse_weight_grams(value) -> int | None:
+    """'100 gam' -> 100 ; '0,5kg' -> 500 ; 250 -> 250 (mặc định là gam)."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        return int(round(value)) if value > 0 else None
+    text = unicodedata.normalize("NFC", str(value)).lower().strip()
+    m = re.search(r"(\d+(?:[.,]\d+)*)\s*(kg|kilogram|ký|kí|g|gr|gram|gam|mg)?\b", text)
+    if not m:
+        return None
+    num = _number(m.group(1))
+    if num is None or num <= 0:
+        return None
+    unit = m.group(2) or "g"
+    if unit in ("kg", "kilogram", "ký", "kí"):
+        num *= 1000
+    elif unit == "mg":
+        num /= 1000
+    grams = int(round(num))
+    return grams if grams > 0 else None
+
+
+def parse_dimensions_cm(value) -> tuple[int, int, int] | None:
+    """'10 x 15 x 5' -> (10, 15, 5) theo thứ tự rộng, dài, cao (cm, làm tròn lên).
+
+    Hỗ trợ dấu x, X, ×, *; đơn vị cm (mặc định), mm, m.
+    """
+    if value is None:
+        return None
+    text = unicodedata.normalize("NFC", str(value)).lower().strip()
+    if not text:
+        return None
+    unit = 1.0
+    if re.search(r"\bmm\b", text):
+        unit = 0.1
+    elif re.search(r"\d\s*m\b", text) and not re.search(r"\bcm\b", text):
+        unit = 100.0
+    parts = re.split(r"\s*[x×*]\s*", re.sub(r"(cm|mm|m)\b", "", text))
+    nums = [_number(p) for p in parts if p.strip()]
+    if len(nums) != 3 or any(n is None or n <= 0 for n in nums):
+        return None
+    return tuple(max(1, math.ceil(n * unit - 1e-9)) for n in nums)  # type: ignore[return-value]
+
+
+def parse_int(value) -> int | None:
+    """'150.000đ' -> 150000 ; 150000.0 -> 150000 ; '' -> None."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        return int(round(value)) if value >= 0 else None
+    digits = re.sub(r"\D", "", str(value))
+    return int(digits) if digits else None
+
+
+def normalize_folder(value) -> str:
+    """Chuẩn hóa đường dẫn thư mục ảnh: bỏ ngoặc kép, file:///, %20..."""
+    text = _text(value).strip('"').strip("'").strip()
+    if text.lower().startswith("file:"):
+        text = unquote(re.sub(r"^file:/*", "", text, flags=re.I))
+        # file:///D:/Anh -> D:/Anh ; file:///home/x -> /home/x
+        if not re.match(r"^[A-Za-z]:", text):
+            text = "/" + text
+    return text
+
+
+def _natural_key(path: Path):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", path.name)]
+
+
+def list_images(folder: str) -> list[Path]:
+    if not folder:
+        return []
+    p = Path(folder)
+    if not p.is_dir():
+        return []
+    files = [f for f in p.iterdir() if f.is_file() and f.suffix.lower() in IMAGE_EXTS]
+    return sorted(files, key=_natural_key)
+
+
+def compose_description(description: str, ingredients: str, pack_spec: str) -> str:
+    parts = [description.strip()]
+    extra = []
+    if ingredients.strip():
+        extra.append(f"Thành phần: {ingredients.strip()}")
+    if pack_spec.strip():
+        extra.append(f"Quy cách: {pack_spec.strip()}")
+    if extra:
+        parts.append("\n".join(extra))
+    return "\n\n".join(p for p in parts if p)
+
+
+# ------------------------------------------------------------------ kiểm tra
+def validate(product: Product, default_price: int | None = None,
+             default_stock: int | None = None) -> list[Issue]:
+    issues: list[Issue] = []
+    name = product.name.strip()
+    if not name:
+        issues.append(Issue("error", "Thiếu tên sản phẩm"))
+    elif len(name) > NAME_MAX:
+        issues.append(Issue("error", f"Tên dài {len(name)} ký tự (thường tối đa {NAME_MAX})"))
+    elif len(name) < NAME_MIN:
+        issues.append(Issue("warn", f"Tên ngắn ({len(name)} ký tự)"))
+
+    desc = product.full_description()
+    if not product.description.strip():
+        issues.append(Issue("error", "Thiếu mô tả sản phẩm"))
+    elif len(desc) > DESC_MAX:
+        issues.append(Issue("error", f"Mô tả (gồm thành phần, quy cách) dài {len(desc)} ký tự, tối đa {DESC_MAX}"))
+
+    if not product.image_folder:
+        issues.append(Issue("error", "Thiếu đường dẫn thư mục ảnh"))
+    elif not Path(product.image_folder).is_dir():
+        issues.append(Issue("error", f"Không thấy thư mục ảnh: {product.image_folder}"))
+    else:
+        imgs = product.images()
+        if not imgs:
+            issues.append(Issue("error", "Thư mục không có ảnh .jpg/.png"))
+        elif len(imgs) > MAX_IMAGES:
+            issues.append(Issue("warn", f"Có {len(imgs)} ảnh, chỉ đăng {MAX_IMAGES} ảnh đầu (xếp theo tên file)"))
+        empty = [i.name for i in imgs[:MAX_IMAGES] if i.stat().st_size == 0]
+        if empty:
+            issues.append(Issue("error", "Ảnh rỗng: " + ", ".join(empty)))
+
+    if product.weight_grams is None:
+        issues.append(Issue("error", f"Không đọc được trọng lượng: {product.weight_text!r}"))
+    if product.size_text and product.dimensions_cm is None:
+        issues.append(Issue("warn", f"Không đọc được kích thước: {product.size_text!r} (sẽ bỏ trống)"))
+    elif not product.size_text:
+        issues.append(Issue("warn", "Chưa có kích thước hộp"))
+
+    if product.price is None and not default_price:
+        issues.append(Issue("warn", "Chưa có giá - bạn sẽ tự nhập trên Shopee"))
+    if product.stock is None and not default_stock:
+        issues.append(Issue("warn", "Chưa có số lượng kho - bạn sẽ tự nhập trên Shopee"))
+    return issues
+
+
+def has_errors(issues: list[Issue]) -> bool:
+    return any(i.level == "error" for i in issues)
+
+
+# ------------------------------------------------------------------ Excel
+_OPTIONAL_HEADERS = {
+    "price": ("giá", "gia", "giá bán", "gia ban", "price"),
+    "stock": ("kho", "kho hàng", "kho hang", "tồn kho", "ton kho", "số lượng", "so luong", "stock"),
+    "sku": ("sku", "mã sku", "ma sku", "mã sản phẩm", "ma san pham"),
+}
+
+
+def _norm_header(v) -> str:
+    return unicodedata.normalize("NFC", _text(v)).lower().strip().rstrip(":")
+
+
+def _looks_like_header(row) -> bool:
+    first = _norm_header(row[0].value if row else "")
+    return "tên" in first or "ten san pham" in first or first in ("name", "ten")
+
+
+def _cell_value(cell):
+    """Ô có hyperlink thì lấy địa chỉ link (cột đường dẫn thư mục)."""
+    if cell is None:
+        return None
+    link = getattr(cell, "hyperlink", None)
+    if link is not None and getattr(link, "target", None):
+        return link.target
+    return cell.value
+
+
+def read_excel(path: Path | str) -> ExcelResult:
+    from openpyxl import load_workbook
+
+    result = ExcelResult()
+    try:
+        # read_only=False để đọc được hyperlink
+        wb = load_workbook(str(path), data_only=True)
+    except Exception as exc:  # file hỏng, sai định dạng...
+        result.errors.append(f"Không mở được file Excel (.xlsx): {exc}")
+        return result
+    ws = wb.worksheets[0]
+    rows = list(ws.iter_rows())
+    if not rows:
+        result.errors.append("File Excel trống.")
+        return result
+
+    start = 0
+    optional_cols = {"price": 7, "stock": 8, "sku": 9}  # chỉ số 0-based mặc định
+    if _looks_like_header(rows[0]):
+        start = 1
+        found = {}
+        for idx, cell in enumerate(rows[0]):
+            if idx < 7:
+                continue
+            h = _norm_header(cell.value)
+            for key, names in _OPTIONAL_HEADERS.items():
+                if h in names and key not in found:
+                    found[key] = idx
+        if found:
+            optional_cols = found
+
+    def get(row, idx):
+        return row[idx] if idx is not None and idx < len(row) else None
+
+    for r_index, row in enumerate(rows[start:], start=start + 1):
+        values = [_cell_value(c) for c in row]
+        if not any(_text(v) for v in values):
+            continue
+        name = _text(values[0] if values else "")
+        if not name:
+            result.errors.append(f"Dòng {r_index}: thiếu tên sản phẩm, bỏ qua")
+            continue
+        p = Product(
+            name=name,
+            description=_text(values[1] if len(values) > 1 else ""),
+            ingredients=_text(values[2] if len(values) > 2 else ""),
+            pack_spec=_text(values[3] if len(values) > 3 else ""),
+            image_folder=normalize_folder(values[4] if len(values) > 4 else ""),
+            weight_text=_text(values[5] if len(values) > 5 else ""),
+            size_text=_text(values[6] if len(values) > 6 else ""),
+            source_row=r_index,
+        )
+        price_cell = get(row, optional_cols.get("price"))
+        stock_cell = get(row, optional_cols.get("stock"))
+        sku_cell = get(row, optional_cols.get("sku"))
+        p.price = parse_int(price_cell.value) if price_cell is not None else None
+        p.stock = parse_int(stock_cell.value) if stock_cell is not None else None
+        p.sku = _text(sku_cell.value) if sku_cell is not None else ""
+        result.products.append(p)
+    return result
+
+
+def write_template(path: Path | str) -> None:
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "San pham"
+    headers = ["Tên sản phẩm", "Mô tả sản phẩm", "Thành phần", "Quy cách hộp",
+               "Thư mục ảnh", "Trọng lượng 1 hộp", "Kích thước hộp (rộng x dài x cao)",
+               "Giá", "Kho hàng", "SKU"]
+    ws.append(headers)
+    ws.append([
+        "Trà thảo mộc ABC hộp 30 gói x 3g",
+        "Trà thảo mộc ABC giúp thư giãn, dễ ngủ. Pha 1 gói với 150ml nước nóng, ủ 5 phút.",
+        "Hoa cúc, cỏ ngọt, lá sen",
+        "30 gói x 3 gam",
+        r"D:\Anh san pham\Tra ABC",
+        "100 gam",
+        "10 x 15 x 5",
+        125000, 50, "TRA-ABC-30",
+    ])
+    widths = [40, 60, 30, 18, 35, 16, 26, 12, 10, 14]
+    for i, w in enumerate(widths):
+        ws.column_dimensions[chr(ord("A") + i)].width = w
+    for cell in ws[1]:
+        cell.font = Font(bold=True)
+    for cell in ws[2]:
+        cell.alignment = Alignment(wrap_text=True, vertical="top")
+    wb.save(str(path))

@@ -36,6 +36,32 @@ CREATE TABLE IF NOT EXISTS profiles (
     check_error     TEXT NOT NULL DEFAULT '',
     check_at        TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS products (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    description   TEXT NOT NULL DEFAULT '',
+    ingredients   TEXT NOT NULL DEFAULT '',
+    pack_spec     TEXT NOT NULL DEFAULT '',
+    image_folder  TEXT NOT NULL DEFAULT '',
+    weight_text   TEXT NOT NULL DEFAULT '',
+    size_text     TEXT NOT NULL DEFAULT '',
+    price         INTEGER,
+    stock         INTEGER,
+    sku           TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS post_jobs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id    INTEGER NOT NULL,
+    profile_id    INTEGER NOT NULL,
+    product_name  TEXT NOT NULL DEFAULT '',
+    profile_name  TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL,
+    message       TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_post_jobs_pp ON post_jobs(product_id, profile_id);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -47,7 +73,24 @@ DEFAULT_SETTINGS = {
     "open_delay_sec": "3",          # giãn cách khi mở nhiều profile
     "check_workers": "8",           # số proxy kiểm tra cùng lúc
     "check_before_open": "1",       # kiểm tra proxy trước khi mở
+    "post_default_price": "",
+    "post_default_stock": "",
+    "post_auto_save": "0",          # tự bấm nút lưu sau khi điền đủ
+    "post_save_mode": "show",       # show: Lưu & Hiển thị | hide: Lưu & Ẩn
+    "post_tabs_per_profile": "3",   # số tab đăng cùng lúc trên một profile
 }
+
+# Trạng thái lượt đăng
+JOB_WAITING = "Chờ"
+JOB_OPENING = "Đang mở profile"
+JOB_FILLING = "Đang điền"
+JOB_NEED_CATEGORY = "Chờ chọn ngành hàng"
+JOB_FILLED = "Đã điền - chờ bấm Lưu"
+JOB_SAVED = "Đã lưu"
+JOB_ERROR = "Lỗi"
+JOB_CLOSED = "Đã đóng tab"
+JOB_CANCELLED = "Đã hủy"
+JOB_ACTIVE = (JOB_WAITING, JOB_OPENING, JOB_FILLING, JOB_NEED_CATEGORY, JOB_FILLED)
 
 
 def now_text() -> str:
@@ -198,6 +241,105 @@ class Database:
                 "SELECT DISTINCT staff FROM profiles WHERE staff<>'' ORDER BY staff"
             ).fetchall()
         return [r[0] for r in rows]
+
+    # ---------------- sản phẩm ----------------
+    _PRODUCT_COLS = ("name", "description", "ingredients", "pack_spec", "image_folder",
+                     "weight_text", "size_text", "price", "stock", "sku")
+
+    def _row_to_product(self, row: sqlite3.Row):
+        from .products import Product
+
+        return Product(id=row["id"], created_at=row["created_at"],
+                       **{c: row[c] for c in self._PRODUCT_COLS})
+
+    def list_products(self):
+        with self._lock:
+            rows = self.conn.execute("SELECT * FROM products ORDER BY id").fetchall()
+        return [self._row_to_product(r) for r in rows]
+
+    def get_product(self, product_id: int):
+        with self._lock:
+            row = self.conn.execute("SELECT * FROM products WHERE id=?", (product_id,)).fetchone()
+        return self._row_to_product(row) if row else None
+
+    def add_product(self, product):
+        values = {c: getattr(product, c) for c in self._PRODUCT_COLS}
+        values["created_at"] = now_text()
+        with self._lock:
+            cur = self.conn.execute(
+                f"INSERT INTO products ({', '.join(values)}) VALUES ({', '.join('?' * len(values))})",
+                tuple(values.values()),
+            )
+            self.conn.commit()
+            new_id = cur.lastrowid
+        return self.get_product(new_id)
+
+    def update_product(self, product):
+        values = {c: getattr(product, c) for c in self._PRODUCT_COLS}
+        with self._lock:
+            self.conn.execute(
+                f"UPDATE products SET {', '.join(f'{k}=?' for k in values)} WHERE id=?",
+                (*values.values(), product.id),
+            )
+            self.conn.commit()
+        return self.get_product(product.id)
+
+    def delete_product(self, product_id: int) -> None:
+        with self._lock:
+            self.conn.execute("DELETE FROM products WHERE id=?", (product_id,))
+            self.conn.commit()
+
+    # ---------------- lượt đăng ----------------
+    def create_job(self, product_id: int, profile_id: int, product_name: str, profile_name: str) -> int:
+        t = now_text()
+        with self._lock:
+            cur = self.conn.execute(
+                "INSERT INTO post_jobs (product_id, profile_id, product_name, profile_name, status, "
+                "message, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '', ?, ?)",
+                (product_id, profile_id, product_name, profile_name, JOB_WAITING, t, t),
+            )
+            self.conn.commit()
+            return cur.lastrowid
+
+    def update_job(self, job_id: int, status: str, message: str = "") -> None:
+        with self._lock:
+            self.conn.execute("UPDATE post_jobs SET status=?, message=?, updated_at=? WHERE id=?",
+                              (status, message, now_text(), job_id))
+            self.conn.commit()
+
+    def list_jobs(self, limit: int = 1000) -> list[sqlite3.Row]:
+        with self._lock:
+            return self.conn.execute("SELECT * FROM post_jobs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+
+    def get_job(self, job_id: int) -> sqlite3.Row | None:
+        with self._lock:
+            return self.conn.execute("SELECT * FROM post_jobs WHERE id=?", (job_id,)).fetchone()
+
+    def saved_pairs(self) -> set[tuple[int, int]]:
+        """Các cặp (sản phẩm, profile) đã lưu thành công trên Shopee."""
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT DISTINCT product_id, profile_id FROM post_jobs WHERE status=?", (JOB_SAVED,)
+            ).fetchall()
+        return {(r[0], r[1]) for r in rows}
+
+    def interrupt_active_jobs(self) -> None:
+        """Khi mở lại app: lượt đăng dở dang lần trước không còn chạy nữa."""
+        with self._lock:
+            self.conn.execute(
+                f"UPDATE post_jobs SET status=?, message='App đã tắt khi đang đăng', updated_at=? "
+                f"WHERE status IN ({', '.join('?' * len(JOB_ACTIVE))})",
+                (JOB_CANCELLED, now_text(), *JOB_ACTIVE),
+            )
+            self.conn.commit()
+
+    def clear_finished_jobs(self) -> None:
+        with self._lock:
+            self.conn.execute(
+                f"DELETE FROM post_jobs WHERE status NOT IN ({', '.join('?' * len(JOB_ACTIVE))})",
+                JOB_ACTIVE,
+            )
+            self.conn.commit()
 
     # ---------------- settings ----------------
     def get_setting(self, key: str) -> str:

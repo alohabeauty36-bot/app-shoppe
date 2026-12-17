@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 1 (0.1.0).** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.2.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Tính năng bản 1
 
@@ -14,6 +14,53 @@
 - **Nhập/Xuất CSV** (mở được bằng Excel). Có file CSV mẫu.
 - **Sao lưu** database + thư mục profile ra `.zip` (bỏ qua cache cho nhẹ).
 - Mật khẩu proxy được mã hóa bằng Windows DPAPI.
+
+## Đăng sản phẩm tự động (từ 0.2.0)
+
+### 1. Chuẩn bị file Excel (.xlsx)
+
+Dòng 1 là tiêu đề, mỗi dòng sau là một sản phẩm. Nút **File Excel mẫu** trong tab Sản phẩm tạo sẵn file mẫu.
+
+| Cột | Nội dung | Ví dụ |
+|---|---|---|
+| 1 | Tên sản phẩm | Trà thảo mộc ABC hộp 30 gói x 3g |
+| 2 | Mô tả sản phẩm | ... |
+| 3 | Thành phần | Hoa cúc, cỏ ngọt |
+| 4 | Quy cách hộp | 30 gói x 3 gam |
+| 5 | Thư mục ảnh trên máy | `D:\Anh san pham\Tra ABC` (gõ đường dẫn hoặc gắn link) |
+| 6 | Trọng lượng 1 hộp | 100 gam, 100g, 0,5 kg |
+| 7 | Kích thước hộp rộng x dài x cao | 10 x 15 x 5 (cm; viết thêm `mm` nếu đo bằng mm) |
+| 8, 9, 10 | *(không bắt buộc)* Giá, Kho hàng, SKU | 125000, 50, TRA-ABC |
+
+- Mô tả đăng lên Shopee = cột 2 + "Thành phần: ..." + "Quy cách: ...". Tối đa 3.000 ký tự.
+- Ảnh: lấy file .jpg/.png trong thư mục, xếp theo tên (1, 2, 3... 10), tối đa 9 ảnh. Ảnh đầu tiên là ảnh bìa.
+- Thiếu giá/kho trong Excel thì dùng giá/kho mặc định khi bấm Đăng, hoặc tự nhập trên Shopee.
+
+### 2. Nhập và kiểm tra
+
+Tab **Sản phẩm** → **Nhập Excel**. Cột "Kiểm tra" báo lỗi từng sản phẩm (thiếu ảnh, không đọc được trọng lượng, tên quá 120 ký tự...). Di chuột vào để xem chi tiết, nhấp đúp để sửa.
+
+### 3. Đăng
+
+Chọn sản phẩm → **Đăng lên shop...** → tích các shop → **Bắt đầu đăng**. Với mỗi shop, app:
+
+1. Tự mở profile (nếu chưa mở; vẫn kiểm tra proxy trước như bình thường).
+2. Mở trang Thêm sản phẩm, tải ảnh, điền tên và mô tả.
+3. Chờ bạn **chọn Ngành hàng** trong tab đó. Ô giá, kho, cân nặng, kích thước, SKU hiện ra là app điền ngay.
+4. Báo "Đã điền - chờ bấm Lưu". Bạn kiểm tra thuộc tính bắt buộc của ngành hàng (thương hiệu, xuất xứ...) rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app tự bấm.
+5. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp.
+
+Theo dõi ở tab **Lịch sử đăng**. Nhấp đúp một dòng để chuyển tới đúng tab trình duyệt.
+
+> Shopee không cho đăng sản phẩm khi chưa chọn ngành hàng và thuộc tính bắt buộc, nên app cố ý để bước này cho người làm.
+> Đăng cùng một nội dung y hệt lên nhiều shop dễ bị coi là đăng trùng. Nên chỉnh tên/mô tả/ảnh khác nhau giữa các shop.
+
+### 4. Khi Shopee đổi giao diện
+
+App tìm ô nhập theo **chữ nhãn** trên trang ("Tên sản phẩm", "Mô tả sản phẩm", "Giá", "Kho hàng", "Cân nặng", "Kích thước đóng gói", "SKU sản phẩm"). Nếu Shopee đổi chữ hoặc bố cục:
+
+- **File cấu hình form** mở `data/shopee_form.json` để sửa nhãn, đường dẫn trang, hoặc điền `selector` (CSS) cho từng ô. Lưu file là có hiệu lực ở lượt đăng sau, không cần build lại.
+- **Chụp cấu trúc trang**: mở trang Thêm sản phẩm trong profile rồi bấm nút này. App lưu một file zip (ảnh chụp, HTML, danh sách ô nhập) trong `data/diagnostics`. Gửi file này cho người phát triển để chỉnh cấu hình. File có thể chứa thông tin shop, chỉ gửi cho người tin tưởng.
 
 ## Cài đặt và chạy (từ mã nguồn)
 
@@ -50,6 +97,8 @@ Tất cả nằm trong thư mục `data` cạnh file chạy:
 | `data/app.db` | danh sách profile, proxy (mật khẩu đã mã hóa), cài đặt |
 | `data/profiles/profile_0001/...` | dữ liệu trình duyệt của từng profile (cookie, đăng nhập) |
 | `data/backups/` | file sao lưu |
+| `data/shopee_form.json` | cấu hình cách điền form Shopee |
+| `data/diagnostics/` | file "Chụp cấu trúc trang" |
 | `data/app.log` | nhật ký lỗi |
 
 Có thể đổi chỗ lưu bằng biến môi trường `APP_SHOPPE_DATA`.
@@ -81,8 +130,11 @@ app_shoppe/
   browser.py        BrowserManager: mở/đóng trình duyệt bằng Playwright (luồng nền asyncio)
   secret.py         mã hóa mật khẩu (DPAPI)
   csv_io.py         nhập/xuất CSV
+  products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước, kiểm tra
+  shopee_poster.py  điền form Thêm sản phẩm trên Kênh Người Bán, chụp cấu trúc trang
   backup.py         sao lưu zip
-  gui/main_window.py, gui/dialogs.py   giao diện PySide6
+  gui/main_window.py, gui/dialogs.py   giao diện PySide6 (tab Profile)
+  gui/products_tab.py, gui/product_dialogs.py, gui/history_tab.py, gui/posting.py   đăng sản phẩm
 tests/              pytest
 ```
 
@@ -90,5 +142,5 @@ Chạy test: `python -m pip install -r requirements-dev.txt` rồi `python -m py
 
 ## Dự kiến
 
-- Bản 2: kho sản phẩm gốc, soạn nội dung khác nhau cho từng shop, xuất file đăng hàng loạt.
-- Bản 3: điền form đăng sản phẩm bán tự động (`BrowserManager.get_context()`), bảng tổng hợp đơn hàng và tin nhắn.
+- Biến thể nội dung cho từng shop (tên/mô tả khác nhau), chọn ngành hàng tự động theo cột Excel.
+- Bảng tổng hợp đơn hàng và tin nhắn.

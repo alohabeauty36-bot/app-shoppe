@@ -137,3 +137,45 @@ def test_new_product_line_follows_name_until_clicked(app):
     dlg.line_buttons["Trà"].click()
     dlg.name.setText("Ngũ cốc dinh dưỡng")
     assert dlg.product_line() == "Trà"
+
+
+def test_size_three_boxes(app, tmp_path):
+    p = _good(tmp_path)
+    p.size_text = "100 x 150 x 50 mm"
+    dlg = ProductDialog(None, p)
+    assert (dlg.size_rong.text(), dlg.size_dai.text(), dlg.size_cao.text()) == ("100", "150", "50")
+    assert dlg.size_unit.currentText() == "mm"
+    assert "Rộng 10 × Dài 15 × Cao 5 cm" in dlg.size_hint.text()
+
+    dlg.size_unit.setCurrentText("cm")
+    dlg.size_rong.setText("12")
+    dlg.size_dai.setText("18")
+    dlg.size_cao.setText("6,5")
+    dlg._revalidate()
+    assert "Rộng 12 × Dài 18 × Cao 7 cm" in dlg.size_hint.text()
+    dlg._save()
+    assert dlg.result_product.size_text == "12 x 18 x 6,5"
+    assert dlg.result_product.dimensions_cm == (12, 18, 7)
+
+
+def test_size_missing_or_bad_box_warns(app, tmp_path):
+    dlg = ProductDialog(None, _good(tmp_path))
+    dlg.size_dai.setText("")
+    dlg.size_cao.setText("abc")
+    issues = [i for i in dlg.issues() if i.field == "size"]
+    assert len(issues) == 1 and issues[0].level == "warn"
+    assert "Cao 'abc'" in issues[0].message and "Chưa nhập Dài" in issues[0].message
+    for e in (dlg.size_rong, dlg.size_dai, dlg.size_cao):
+        e.setText("")
+    issues = [i for i in dlg.issues() if i.field == "size"]
+    assert [i.message for i in issues] == ["Chưa có kích thước hộp"]
+
+
+def test_size_paste_full_string_splits(app):
+    dlg = ProductDialog(None)
+    dlg.size_dai.textEdited.emit("10 x 15 x 5 mm")
+    assert (dlg.size_rong.text(), dlg.size_dai.text(), dlg.size_cao.text()) == ("10", "15", "5")
+    assert dlg.size_unit.currentText() == "mm"
+    dlg.size_rong.textEdited.emit("20x30x40")       # không ghi đơn vị: giữ đơn vị đang chọn
+    assert (dlg.size_rong.text(), dlg.size_dai.text(), dlg.size_cao.text()) == ("20", "30", "40")
+    assert dlg.size_unit.currentText() == "mm"

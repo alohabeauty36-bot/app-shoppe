@@ -245,6 +245,53 @@ def parse_dimensions_cm(value) -> tuple[int, int, int] | None:
     return tuple(max(1, math.ceil(n * unit - 1e-9)) for n in nums)  # type: ignore[return-value]
 
 
+DIM_UNITS = ("cm", "mm")
+
+
+def split_dimensions(value) -> tuple[str, str, str, str]:
+    """'10 x 15 x 5 mm' -> ('10', '15', '5', 'mm'): tách ra 3 ô Rộng, Dài, Cao + đơn vị (cm/mm).
+
+    Kích thước ghi bằng mét được đổi sang cm. Chuỗi không đủ 3 phần thì các phần có được
+    điền lần lượt vào Rộng, Dài, Cao để không mất dữ liệu cũ.
+    """
+    text = unicodedata.normalize("NFC", _text(value)).strip()
+    if not text:
+        return "", "", "", "cm"
+    low = text.lower()
+    unit = "cm"
+    if re.search(r"\bmm\b", low):
+        unit = "mm"
+    elif re.search(r"\d\s*m\b", low) and not re.search(r"\bcm\b", low):
+        unit = "m"
+    body = re.sub(r"\s*(cm|mm|m)\b", "", text, flags=re.I)
+    parts = [p.strip() for p in re.split(r"\s*[xX×*]\s*", body)]
+    if unit == "m":
+        conv = []
+        for p in parts:
+            n = _number(p)
+            conv.append(p if n is None else f"{n * 100:g}")
+        parts, unit = conv, "cm"
+    if len(parts) > 3:
+        parts = parts[:2] + [" x ".join(parts[2:])]
+    parts += [""] * (3 - len(parts))
+    return parts[0], parts[1], parts[2], unit
+
+
+def parse_positive_number(value) -> float | None:
+    """'0,5' -> 0.5 ; '12' -> 12.0 ; '' / 'abc' / '0' -> None."""
+    n = _number(_text(value))
+    return n if n is not None and n > 0 else None
+
+
+def compose_dimensions(rong: str, dai: str, cao: str, unit: str = "cm") -> str:
+    """Ghép 3 ô Rộng, Dài, Cao thành chuỗi lưu trữ: '10 x 15 x 5' (cm) hoặc '100 x 150 x 50 mm'."""
+    vals = [str(v or "").strip() for v in (rong, dai, cao)]
+    if not any(vals):
+        return ""
+    text = " x ".join(vals)
+    return f"{text} mm" if unit == "mm" else text
+
+
 def parse_int(value) -> int | None:
     """'150.000đ' -> 150000 ; 150000.0 -> 150000 ; '' -> None."""
     if value is None or value == "":

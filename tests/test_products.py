@@ -389,3 +389,27 @@ def test_old_saved_jobs_move_to_shop_log(tmp_path):
     db.close()
     assert Database(path).saved_pairs() == {(7, 3)}
     sqlite3.connect(path).close()
+
+
+@pytest.mark.parametrize("text, parts", [
+    ("10 x 15 x 5", ("10", "15", "5", "cm")),
+    ("10x15x5cm", ("10", "15", "5", "cm")),
+    ("100 × 150 × 50 mm", ("100", "150", "50", "mm")),
+    ("0,1 x 0,15 x 0,05 m", ("10", "15", "5", "cm")),
+    ("10,5 * 15 * 5", ("10,5", "15", "5", "cm")),
+    ("10 x 15", ("10", "15", "", "cm")),
+    ("", ("", "", "", "cm")),
+    (None, ("", "", "", "cm")),
+])
+def test_split_dimensions(text, parts):
+    assert prod.split_dimensions(text) == parts
+
+
+def test_compose_dimensions_roundtrip():
+    assert prod.compose_dimensions("10", "15", "5") == "10 x 15 x 5"
+    assert prod.compose_dimensions("100", "150", "50", "mm") == "100 x 150 x 50 mm"
+    assert prod.compose_dimensions("", " ", "") == ""
+    for text in ("10 x 15 x 5", "100 x 150 x 50 mm", "10,5 x 15 x 5"):
+        assert prod.compose_dimensions(*prod.split_dimensions(text)) == text
+        assert prod.parse_dimensions_cm(prod.compose_dimensions(*prod.split_dimensions(text))) == \
+            prod.parse_dimensions_cm(text)

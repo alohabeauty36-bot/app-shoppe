@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.11.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.11.1.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -92,7 +92,7 @@ Cửa sổ chia thành **5 mục** ở cột trái, bấm để chuyển (hoặc
 |---|---|
 | Thông tin cơ bản | Tên (đếm ký tự /120), **Dòng sản phẩm** (tích chọn 1: Trà / Cà phê / Ngũ cốc / Khác), Mô tả (đếm cả Thành phần + Quy cách /3.000), Thành phần, Quy cách hộp |
 | Hình ảnh | Thư mục ảnh đại diện và thư mục ảnh sản phẩm, có **ảnh thu nhỏ**, số ảnh, nút mở thư mục, nút **Xem thử 9 ảnh với khung của shop** |
-| Vận chuyển | Trọng lượng, kích thước. Dòng dưới ô cho biết app hiểu thế nào (vd "0,5 kg" → 500 g; "10 x 15 x 5" → Rộng 10 × Dài 15 × Cao 5 cm) |
+| Vận chuyển | Trọng lượng, kích thước hộp gồm **3 ô riêng Rộng – Dài – Cao** và ô **Đơn vị** (cm/mm, từ 0.11.1). Dòng dưới ô cho biết app hiểu thế nào (vd "0,5 kg" → 500 g; 100 × 150 × 50 mm → Rộng 10 × Dài 15 × Cao 5 cm). Dán cả chuỗi "10 x 15 x 5" vào một ô thì app tự tách ra 3 ô; thiếu ô hoặc gõ chữ thì báo lưu ý |
 | Giá & kho hàng | Giá, kho, SKU (gõ chữ vào ô Giá/Kho sẽ báo lỗi) |
 | Thông tin chi tiết | Thương hiệu, Xuất xứ (gõ vài chữ để chọn nhanh), Hạn sử dụng ("1 năm" → 12 tháng), Tên/Địa chỉ tổ chức chịu trách nhiệm sản xuất, đếm ký tự /80 |
 

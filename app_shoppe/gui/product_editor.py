@@ -8,6 +8,7 @@ không bị đỏ cả trang ngay khi mở.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from PySide6.QtCore import QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QImageReader, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QComboBox,
     QCompleter,
     QDialog,
     QFileDialog,
@@ -39,6 +41,7 @@ from ..products import (
     CERT_FILES_MAX,
     CERT_NUMBER_MAX,
     DESC_MAX,
+    DIM_UNITS,
     GALLERY_NEED,
     NAME_MAX,
     NAME_MIN,
@@ -46,14 +49,17 @@ from ..products import (
     Issue,
     Product,
     compose_description,
+    compose_dimensions,
     guess_product_line,
     list_images,
     normalize_folder,
     normalize_shelf_life,
     parse_dimensions_cm,
     parse_int,
+    parse_positive_number,
     parse_weight_grams,
     split_cert_files,
+    split_dimensions,
     validate,
 )
 from . import theme
@@ -577,13 +583,71 @@ class ProductDialog(QDialog):
     def _build_shipping(self) -> QWidget:
         self.weight = self._edit("weight", "vd 100 gam, 100g, 0,5 kg")
         self.weight_hint = _Hint()
-        self.size = self._edit("size", "vd 10 x 15 x 5")
+        self.size_rong = self._dim_edit("vd 10")
+        self.size_dai = self._dim_edit("vd 15")
+        self.size_cao = self._dim_edit("vd 5")
+        self.size_unit = QComboBox()
+        self.size_unit.addItems(list(DIM_UNITS))
+        self.size_unit.setFixedWidth(72)
+        self.size_unit.currentIndexChanged.connect(lambda _=None: self._changed("size"))
         self.size_hint = _Hint()
+        size_row = QHBoxLayout()
+        size_row.setSpacing(6)
+        for i, (caption, w) in enumerate((("Rộng", self.size_rong), ("Dài", self.size_dai),
+                                          ("Cao", self.size_cao), ("Đơn vị", self.size_unit))):
+            if i:
+                sep = QLabel("×" if i < 3 else "")
+                sep.setObjectName("FieldLabel")
+                sep.setAlignment(Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter)
+                sep.setContentsMargins(0, 0, 0, 7)
+                sep.setFixedWidth(12)
+                size_row.addWidget(sep)
+            cap = QLabel(caption)
+            cap.setObjectName("SectionSub")
+            col = QVBoxLayout()
+            col.setSpacing(2)
+            col.addWidget(cap)
+            col.addWidget(w)
+            size_row.addLayout(col, 0 if w is self.size_unit else 1)
         form = _form()
         form.addRow(_label("Trọng lượng 1 hộp", True), _stack(self.weight, self.weight_hint))
-        form.addRow(_label("Kích thước hộp"), _stack(self.size, self.size_hint))
-        return _stack(form, _info("Kích thước theo thứ tự <b>rộng x dài x cao</b>, mặc định là cm. "
-                                  "Đo bằng mm thì viết thêm \"mm\" (vd 100 x 150 x 50 mm), app tự đổi sang cm."))
+        size_label = _label("Kích thước hộp")
+        cap_h = QLabel("Rộng").sizeHint().height() + size_row.spacing() - 4
+        size_label.setContentsMargins(0, 7 + cap_h, 0, 0)     # thẳng hàng với ô nhập (dưới chữ Rộng/Dài/Cao)
+        form.addRow(size_label, _stack(size_row, self.size_hint))
+        return _stack(form, _info("Nhập riêng từng ô <b>Rộng</b>, <b>Dài</b>, <b>Cao</b>, mặc định là cm. "
+                                  "Đo bằng mm thì chọn đơn vị <b>mm</b>, app tự đổi sang cm khi đăng. "
+                                  "Dán cả chuỗi \"10 x 15 x 5\" vào một ô thì app tự tách ra 3 ô."))
+
+    def _dim_edit(self, placeholder: str) -> QLineEdit:
+        e = self._edit("size", placeholder)
+        e.textEdited.connect(lambda text, e=e: self._split_pasted_size(e, text))
+        return e
+
+    def _size_edits(self) -> tuple[QLineEdit, QLineEdit, QLineEdit]:
+        return self.size_rong, self.size_dai, self.size_cao
+
+    def _set_size(self, size_text: str) -> None:
+        rong, dai, cao, unit = split_dimensions(size_text)
+        for edit, val in zip(self._size_edits(), (rong, dai, cao)):
+            edit.setText(val)
+        self.size_unit.setCurrentText(unit)
+
+    def _size_text(self) -> str:
+        return compose_dimensions(*(e.text() for e in self._size_edits()), self.size_unit.currentText())
+
+    def _split_pasted_size(self, edit: QLineEdit, text: str) -> None:
+        """Gõ/dán '10 x 15 x 5' (có thể kèm cm/mm) vào một ô: tách ra đủ 3 ô."""
+        if not re.search(r"\d\s*[xX×*]\s*\d", text):
+            return
+        rong, dai, cao, unit = split_dimensions(text)
+        if not (rong and dai and cao):
+            return
+        if not re.search(r"\d\s*(cm|mm|m)\b", text, re.I):
+            unit = self.size_unit.currentText()      # không ghi đơn vị: giữ đơn vị đang chọn
+        self._set_size(compose_dimensions(rong, dai, cao, unit))
+        self.size_cao.setFocus()
+        self.size_cao.end(False)
 
     def _build_sales(self) -> QWidget:
         self.price = self._edit("price", "vd 125000")
@@ -713,7 +777,7 @@ class ProductDialog(QDialog):
         self.cover_folder.setText(p.cover_folder)
         self.folder.setText(p.image_folder)
         self.weight.setText(p.weight_text)
-        self.size.setText(p.size_text)
+        self._set_size(p.size_text)
         self.price.setText("" if p.price is None else str(p.price))
         self.stock.setText("" if p.stock is None else str(p.stock))
         self.sku.setText(p.sku)
@@ -738,7 +802,7 @@ class ProductDialog(QDialog):
         p.image_folder = normalize_folder(self.folder.text())
         p.cover_folder = normalize_folder(self.cover_folder.text())
         p.weight_text = self.weight.text().strip()
-        p.size_text = self.size.text().strip()
+        p.size_text = self._size_text()
         p.price = parse_int(self.price.text())
         p.stock = parse_int(self.stock.text())
         p.sku = self.sku.text().strip()
@@ -761,6 +825,18 @@ class ProductDialog(QDialog):
             if text and parse_int(text) is None:
                 issues = [i for i in issues if i.field != field]
                 issues.append(Issue("error", f"{label} phải là số: {text!r}", field=field))
+        size_vals = [(name, e.text().strip()) for name, e in zip(("Rộng", "Dài", "Cao"), self._size_edits())]
+        if any(v for _, v in size_vals):
+            bad = [f"{name} {v!r}" for name, v in size_vals if v and parse_positive_number(v) is None]
+            empty = [name for name, v in size_vals if not v]
+            msgs = []
+            if bad:
+                msgs.append("Phải là số lớn hơn 0: " + ", ".join(bad))
+            if empty:
+                msgs.append("Chưa nhập " + ", ".join(empty))
+            if msgs:
+                issues = [i for i in issues if i.field != "size"]
+                issues.append(Issue("warn", " · ".join(msgs) + " (kích thước sẽ bỏ trống)", field="size"))
         if not p.weight_text:
             issues = [i for i in issues if i.field != "weight"]
             issues.append(Issue("error", "Chưa nhập trọng lượng 1 hộp (bắt buộc)", field="weight"))
@@ -829,7 +905,7 @@ class ProductDialog(QDialog):
         dims = parse_dimensions_cm(p.size_text) if p.size_text else None
         apply("size", self.size_hint,
               f"Shopee sẽ nhận: Rộng {dims[0]} × Dài {dims[1]} × Cao {dims[2]} cm" if dims else "",
-              "Rộng x dài x cao. Để trống thì bạn tự nhập trên Shopee.", dims is not None)
+              "Nhập đủ 3 ô Rộng, Dài, Cao. Để trống cả 3 thì bạn tự nhập trên Shopee.", dims is not None)
 
         # Giá & kho
         apply("price", self.price_hint, f"{_money(p.price)} đ" if p.price is not None else "",

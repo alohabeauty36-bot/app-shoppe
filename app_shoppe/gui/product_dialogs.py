@@ -60,11 +60,20 @@ class ProductDialog(QDialog):
         self.pack = QLineEdit()
         self.pack.setPlaceholderText("30 gói x 3 gam")
 
+        self.cover_folder = QLineEdit()
+        self.cover_folder.textChanged.connect(self._update_image_count)
+        browse_cover = QPushButton("Chọn...")
+        browse_cover.clicked.connect(lambda: self._browse(self.cover_folder, "Chọn thư mục ảnh đại diện"))
+        cover_row = QHBoxLayout()
+        cover_row.addWidget(self.cover_folder, 1)
+        cover_row.addWidget(browse_cover)
+
         self.folder = QLineEdit()
         self.folder.textChanged.connect(self._update_image_count)
         browse = QPushButton("Chọn...")
-        browse.clicked.connect(self._browse)
+        browse.clicked.connect(lambda: self._browse(self.folder, "Chọn thư mục ảnh sản phẩm (8 ảnh)"))
         self.image_count = QLabel()
+        self.image_count.setWordWrap(True)
         folder_row = QHBoxLayout()
         folder_row.addWidget(self.folder, 1)
         folder_row.addWidget(browse)
@@ -83,7 +92,8 @@ class ProductDialog(QDialog):
         form.addRow("Mô tả *", self.desc)
         form.addRow("Thành phần", self.ingredients)
         form.addRow("Quy cách hộp", self.pack)
-        form.addRow("Thư mục ảnh *", folder_row)
+        form.addRow("Thư mục ảnh đại diện *", cover_row)
+        form.addRow("Thư mục ảnh sản phẩm *", folder_row)
         form.addRow("", self.image_count)
         form.addRow("Trọng lượng 1 hộp *", self.weight)
         form.addRow("Kích thước hộp", self.size)
@@ -103,6 +113,7 @@ class ProductDialog(QDialog):
         self.ingredients.setPlainText(p.ingredients)
         self.pack.setText(p.pack_spec)
         self.folder.setText(p.image_folder)
+        self.cover_folder.setText(p.cover_folder)
         self.weight.setText(p.weight_text)
         self.size.setText(p.size_text)
         self.price.setText("" if p.price is None else str(p.price))
@@ -111,19 +122,25 @@ class ProductDialog(QDialog):
         self.name_count.setText(f"{len(p.name)}/{NAME_MAX}")
         self._update_image_count()
 
-    def _browse(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Chọn thư mục ảnh sản phẩm", self.folder.text())
+    def _browse(self, edit: QLineEdit, title: str) -> None:
+        d = QFileDialog.getExistingDirectory(self, title, edit.text())
         if d:
-            self.folder.setText(str(Path(d)))
+            edit.setText(str(Path(d)))
 
     def _update_image_count(self) -> None:
-        folder = normalize_folder(self.folder.text())
-        if not folder:
-            self.image_count.setText("")
-        elif not Path(folder).is_dir():
-            self.image_count.setText("⚠ Không thấy thư mục")
-        else:
-            self.image_count.setText(f"{len(list_images(folder))} ảnh .jpg/.png")
+        if not hasattr(self, "cover_folder") or not hasattr(self, "folder"):
+            return
+        parts = []
+        for label, edit in (("Ảnh đại diện", self.cover_folder), ("Ảnh sản phẩm", self.folder)):
+            folder = normalize_folder(edit.text())
+            if not folder:
+                continue
+            if not Path(folder).is_dir():
+                parts.append(f"{label}: ⚠ không thấy thư mục")
+            else:
+                parts.append(f"{label}: {len(list_images(folder))} ảnh .jpg/.png")
+        parts.append("Mỗi lần đăng: 1 ảnh đại diện ngẫu nhiên + 8 ảnh sản phẩm ngẫu nhiên (cần ≥ 8 ảnh).")
+        self.image_count.setText(" | ".join(parts[:-1]) + ("\n" if len(parts) > 1 else "") + parts[-1])
 
     def _save(self) -> None:
         p = self.original or Product()
@@ -132,6 +149,7 @@ class ProductDialog(QDialog):
         p.ingredients = self.ingredients.toPlainText().strip()
         p.pack_spec = self.pack.text().strip()
         p.image_folder = normalize_folder(self.folder.text())
+        p.cover_folder = normalize_folder(self.cover_folder.text())
         p.weight_text = self.weight.text().strip()
         p.size_text = self.size.text().strip()
         p.price = parse_int(self.price.text())

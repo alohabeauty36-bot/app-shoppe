@@ -18,7 +18,8 @@ from ..db import (
     STEP_RUNNING,
     STEP_SKIP,
 )
-from ..products import MAX_IMAGES, Product
+from ..images import ImageError, frame_file, pick_images
+from ..products import Product
 from ..shopee_poster import PostOptions, PostPayload, ShopeePoster, capture_diagnostics, load_config
 from .. import paths
 
@@ -36,12 +37,15 @@ class PostRequest:
 
 
 def build_payload(job_id: int, product: Product, default_price: int | None,
-                  default_stock: int | None) -> PostPayload:
+                  default_stock: int | None, frame: str = "") -> PostPayload:
+    """Mỗi lượt (mỗi shop) chọn ngẫu nhiên ảnh riêng: 1 ảnh đại diện + 8 ảnh khác, gắn khung của shop."""
+    plan = pick_images(product.cover_folder, product.image_folder, frame=frame_file(frame))
     return PostPayload(
         job_id=job_id,
         name=product.name.strip(),
         description=product.full_description(),
-        images=[str(p) for p in product.images()[:MAX_IMAGES]],
+        images=[],
+        image_plan=plan,
         price=product.price if product.price else default_price,
         stock=product.stock if product.stock is not None else default_stock,
         weight_g=product.weight_grams,
@@ -91,8 +95,16 @@ class PostingController(QObject):
                     continue
                 job_id = self.db.create_job(product.id, pid, product.name, profile.name)
                 self.db.init_steps(job_id)
-                payload = build_payload(job_id, product, req.default_price, req.default_stock)
                 created += 1
+                try:
+                    payload = build_payload(job_id, product, req.default_price, req.default_stock,
+                                            profile.frame_path)
+                except ImageError as exc:
+                    self.job_changed.emit(job_id)
+                    self._set_step(job_id, "prepare", STEP_ERROR, str(exc),
+                                   "Sửa thư mục ảnh của sản phẩm ở tab Sản phẩm rồi bấm \"Đăng lại\".")
+                    self._set(job_id, JOB_ERROR, str(exc))
+                    continue
                 self.active[job_id] = JOB_WAITING
                 if self.browser.is_open(pid):
                     self._dispatch(pid, job_id, payload, cfg, req.options)

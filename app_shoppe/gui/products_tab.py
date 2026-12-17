@@ -32,7 +32,7 @@ from .dialogs import ask_yes_no
 from .posting import PostRequest
 from .product_dialogs import PostDialog, ProductDialog
 
-COLUMNS = ["ID", "Tên sản phẩm", "Quy cách", "Ảnh", "Cân nặng", "Kích thước (cm)", "Giá", "Kho", "SKU",
+COLUMNS = ["ID", "Tên sản phẩm", "Quy cách", "Ảnh ĐD/khác", "Cân nặng", "Kích thước (cm)", "Giá", "Kho", "SKU",
            "Kiểm tra", "Đã đăng"]
 (C_ID, C_NAME, C_PACK, C_IMG, C_WEIGHT, C_SIZE, C_PRICE, C_STOCK, C_SKU, C_CHECK, C_POSTED) = range(len(COLUMNS))
 RED = QColor("#c62828")
@@ -76,6 +76,8 @@ class ProductsTab(QWidget):
         self.act_delete = act("🗑 Xóa", self.delete_products)
         act("🔄 Kiểm tra lại", self.refresh, "Đọc lại thư mục ảnh và kiểm tra dữ liệu")
         self.act_folder = act("📁 Thư mục ảnh", self.open_image_folder)
+        self.act_preview = act("🖼 Xem thử ảnh", self.preview_images,
+                               "Xem 9 ảnh sẽ đăng: cắt 1:1, gắn khung của shop, chọn ngẫu nhiên")
         tb.addSeparator()
         self.act_post = act("🚀 Đăng lên shop...", self.post_selected, "Đăng các sản phẩm đang chọn")
         tb.addSeparator()
@@ -109,7 +111,7 @@ class ProductsTab(QWidget):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
         header.setSortIndicator(C_ID, Qt.SortOrder.AscendingOrder)
-        for col, w in ((C_ID, 50), (C_NAME, 300), (C_PACK, 120), (C_IMG, 50), (C_WEIGHT, 70), (C_SIZE, 100),
+        for col, w in ((C_ID, 50), (C_NAME, 300), (C_PACK, 120), (C_IMG, 85), (C_WEIGHT, 70), (C_SIZE, 100),
                        (C_PRICE, 90), (C_STOCK, 60), (C_SKU, 100), (C_CHECK, 200)):
             self.table.setColumnWidth(col, w)
         self.table.doubleClicked.connect(lambda _: self.edit_product())
@@ -170,12 +172,12 @@ class ProductsTab(QWidget):
             id_item.setData(Qt.ItemDataRole.UserRole, p.id)
             dims = p.dimensions_cm
             weight = p.weight_grams
-            n_img = len(p.images())
+            n_cover, n_img = len(p.cover_images()), len(p.images())
             cells = {
                 C_ID: id_item,
                 C_NAME: it(p.name),
                 C_PACK: it(p.pack_spec),
-                C_IMG: it(sort=min(n_img, prod.MAX_IMAGES)),
+                C_IMG: it(f"{n_cover}/{n_img}"),
                 C_WEIGHT: it(f"{weight} g" if weight else p.weight_text),
                 C_SIZE: it("x".join(map(str, dims)) if dims else p.size_text),
                 C_PRICE: it(f"{p.price:,}".replace(",", ".") if p.price else ""),
@@ -228,6 +230,7 @@ class ProductsTab(QWidget):
         n = len(self.selected_ids())
         self.act_edit.setEnabled(n == 1)
         self.act_folder.setEnabled(n == 1)
+        self.act_preview.setEnabled(n == 1)
         self.act_delete.setEnabled(n >= 1)
         self.act_post.setEnabled(n >= 1)
 
@@ -399,3 +402,12 @@ class ProductsTab(QWidget):
             "Có thể cài trong Chrome thường của bạn, hoặc trong cửa sổ Chrome của một profile do app mở.",
         )
         _open_path(folder)
+
+    def preview_images(self) -> None:
+        ids = self.selected_ids()
+        if len(ids) != 1:
+            return
+        from .image_widgets import ImagePreviewDialog
+
+        profiles = sorted(self.main.profiles.values(), key=lambda p: (p.group_name, p.name))
+        ImagePreviewDialog(self, self.db.get_product(ids[0]), profiles).exec()

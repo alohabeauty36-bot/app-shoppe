@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     start_url       TEXT NOT NULL DEFAULT '',
     note            TEXT NOT NULL DEFAULT '',
     folder          TEXT NOT NULL DEFAULT '',
+    frame_path      TEXT NOT NULL DEFAULT '',
     created_at      TEXT NOT NULL,
     last_opened_at  TEXT NOT NULL DEFAULT '',
     check_ok        INTEGER,            -- NULL: chưa kiểm tra, 1: sống, 0: lỗi
@@ -48,6 +49,7 @@ CREATE TABLE IF NOT EXISTS products (
     price         INTEGER,
     stock         INTEGER,
     sku           TEXT NOT NULL DEFAULT '',
+    cover_folder  TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS post_jobs (
@@ -109,7 +111,8 @@ STEP_DEFS = [
     ("open", "Mở trang thêm sản phẩm"),
     ("login", "Kiểm tra đăng nhập Shopee"),
     ("form", "Tìm form thêm sản phẩm"),
-    ("images", "Tải ảnh sản phẩm"),
+    ("prepare", "Chuẩn bị 9 ảnh (cắt 1:1, khung, ≤2MB)"),
+    ("images", "Tải 9 ảnh lên Shopee"),
     ("name", "Điền tên sản phẩm"),
     ("next", "Bấm Tiếp theo (sang bước 2)"),
     ("description", "Điền mô tả"),
@@ -146,6 +149,7 @@ class Profile:
     start_url: str = DEFAULT_START_URL
     note: str = ""
     folder: str = ""
+    frame_path: str = ""   # khung ảnh của shop (PNG trong suốt), đường dẫn trong data/ hoặc tuyệt đối
     created_at: str = ""
     last_opened_at: str = ""
     check_ok: bool | None = None
@@ -165,7 +169,18 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        self._migrate()
         self.conn.commit()
+
+    def _migrate(self) -> None:
+        """Thêm cột mới vào database tạo từ bản cũ."""
+        for table, column, ddl in (
+            ("products", "cover_folder", "TEXT NOT NULL DEFAULT ''"),
+            ("profiles", "frame_path", "TEXT NOT NULL DEFAULT ''"),
+        ):
+            cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
+            if column not in cols:
+                self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
 
     def close(self) -> None:
         with self._lock:
@@ -186,6 +201,7 @@ class Database:
         return Profile(
             id=row["id"], name=row["name"], group_name=row["group_name"], staff=row["staff"],
             proxy=proxy, start_url=row["start_url"], note=row["note"], folder=row["folder"],
+            frame_path=row["frame_path"],
             created_at=row["created_at"], last_opened_at=row["last_opened_at"],
             check_ok=None if row["check_ok"] is None else bool(row["check_ok"]),
             check_ip=row["check_ip"], check_country=row["check_country"],
@@ -216,7 +232,8 @@ class Database:
         cols = dict(
             name=profile.name.strip(), group_name=profile.group_name.strip(),
             staff=profile.staff.strip(), start_url=profile.start_url.strip(),
-            note=profile.note, created_at=now_text(), **self._proxy_columns(profile.proxy),
+            note=profile.note, frame_path=profile.frame_path, created_at=now_text(),
+            **self._proxy_columns(profile.proxy),
         )
         with self._lock:
             cur = self.conn.execute(
@@ -233,7 +250,7 @@ class Database:
         cols = dict(
             name=profile.name.strip(), group_name=profile.group_name.strip(),
             staff=profile.staff.strip(), start_url=profile.start_url.strip(),
-            note=profile.note, **self._proxy_columns(profile.proxy),
+            note=profile.note, frame_path=profile.frame_path, **self._proxy_columns(profile.proxy),
         )
         # Đổi proxy thì kết quả kiểm tra cũ không còn đúng.
         if old is not None and old.proxy != profile.proxy:
@@ -283,7 +300,7 @@ class Database:
 
     # ---------------- sản phẩm ----------------
     _PRODUCT_COLS = ("name", "description", "ingredients", "pack_spec", "image_folder",
-                     "weight_text", "size_text", "price", "stock", "sku")
+                     "weight_text", "size_text", "price", "stock", "sku", "cover_folder")
 
     def _row_to_product(self, row: sqlite3.Row):
         from .products import Product

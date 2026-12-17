@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.5.1.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.6.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -40,13 +40,26 @@ Dòng 1 là tiêu đề, mỗi dòng sau là một sản phẩm. Nút **File Exc
 | 2 | Mô tả sản phẩm | ... |
 | 3 | Thành phần | Hoa cúc, cỏ ngọt |
 | 4 | Quy cách hộp | 30 gói x 3 gam |
-| 5 | Thư mục ảnh trên máy | `D:\Anh san pham\Tra ABC` (gõ đường dẫn hoặc gắn link) |
+| 5 | Thư mục ảnh sản phẩm (cần ≥ 8 ảnh) | `D:\Anh san pham\Tra ABC\Anh khac` (gõ đường dẫn hoặc gắn link) |
 | 6 | Trọng lượng 1 hộp | 100 gam, 100g, 0,5 kg |
 | 7 | Kích thước hộp rộng x dài x cao | 10 x 15 x 5 (cm; viết thêm `mm` nếu đo bằng mm) |
 | 8, 9, 10 | *(không bắt buộc)* Giá, Kho hàng, SKU | 125000, 50, TRA-ABC |
+| 11 | **Thư mục ảnh đại diện** | `D:\Anh san pham\Tra ABC\Anh dai dien` |
 
 - Mô tả đăng lên Shopee = cột 2 + "Thành phần: ..." + "Quy cách: ...". Tối đa 3.000 ký tự.
-- Ảnh: lấy file .jpg/.png trong thư mục, xếp theo tên (1, 2, 3... 10), tối đa 9 ảnh. Ảnh đầu tiên là ảnh bìa.
+- Ảnh (từ 0.6.0): mỗi lần đăng lên mỗi shop dùng **đủ 9 ảnh**, chọn ngẫu nhiên lại cho từng shop:
+  - Ảnh 1 (ảnh đại diện): 1 ảnh ngẫu nhiên trong **thư mục ảnh đại diện** (cột 11).
+  - Ảnh 2–9: 8 ảnh ngẫu nhiên, không trùng nhau, trong **thư mục ảnh sản phẩm** (cột 5).
+  - Mỗi ảnh được **cắt vuông 1:1** (giữ phần giữa), **gắn khung của shop** và lưu JPG **≤ 2 MB**.
+  - Có thể dùng chung một thư mục cho cả hai, khi đó thư mục cần ≥ 9 ảnh.
+  - Sau khi tải lên, app đọc bộ đếm "(n/9)" của Shopee. Chưa đủ 9 ảnh thì bước "Tải 9 ảnh" báo **Lỗi** và app không tự bấm Lưu.
+- Có thể đặt tiêu đề cột "Giá", "Kho", "SKU", "Thư mục ảnh đại diện" ở bất kỳ cột nào sau cột 7 thay cho thứ tự cố định.
+
+### Khung ảnh cho từng shop
+
+Tab Profile/Shop → **Sửa** shop → **Khung ảnh sản phẩm** → **Chọn khung...** (file PNG nền trong suốt, nên vuông, từ 1000x1000). App chép khung vào `data/frames` và hiện ảnh xem thử; báo nếu khung không có vùng trong suốt (sẽ che kín ảnh) hoặc không vuông (sẽ bị kéo giãn). Shop không có khung thì ảnh chỉ được cắt 1:1 và nén.
+
+Tab Sản phẩm → chọn sản phẩm → **🖼 Xem thử ảnh**: xem trước 9 ảnh sẽ đăng với khung của từng shop, bấm "Chọn ngẫu nhiên lại" để xem lần chọn khác. Ảnh thật của mỗi lượt đăng được lưu trong `data/post_images/luot<ID>` (xóa cùng khi "Xóa lịch sử đã xong").
 - Thiếu giá/kho trong Excel thì dùng giá/kho mặc định khi bấm Đăng, hoặc tự nhập trên Shopee.
 
 ### 2. Nhập và kiểm tra

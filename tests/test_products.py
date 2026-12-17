@@ -51,20 +51,83 @@ def test_list_images_natural_order(tmp_path):
 
 def test_compose_and_validate(tmp_path):
     folder = _make_images(tmp_path / "img", [f"{i}.jpg" for i in range(12)])
+    cover = _make_images(tmp_path / "dai_dien", ["a.jpg", "b.png"])
     p = prod.Product(name="Trà thảo mộc ABC hộp 30 gói", description="Mô tả", ingredients="Hoa cúc",
                      pack_spec="30 gói x 3 gam", image_folder=str(folder), weight_text="100 gam",
-                     size_text="10x15x5")
+                     size_text="10x15x5", cover_folder=str(cover))
     assert p.full_description() == "Mô tả\n\nThành phần: Hoa cúc\nQuy cách: 30 gói x 3 gam"
     issues = prod.validate(p)
-    assert not prod.has_errors(issues)
+    assert not prod.has_errors(issues), issues
     msgs = " ".join(i.message for i in issues)
-    assert "chỉ đăng 9 ảnh" in msgs and "giá" in msgs
+    assert "giá" in msgs
     assert not any("giá" in i.message for i in prod.validate(p, default_price=1000, default_stock=1))
+
+    # Thiếu thư mục ảnh đại diện -> lỗi
+    p.cover_folder = ""
+    assert any("ảnh đại diện" in i.message for i in prod.validate(p) if i.level == "error")
+    # Ít hơn 8 ảnh sản phẩm -> lỗi
+    p.cover_folder = str(cover)
+    few = _make_images(tmp_path / "it", [f"{i}.jpg" for i in range(7)])
+    p.image_folder = str(few)
+    assert any("cần ít nhất 8" in i.message for i in prod.validate(p) if i.level == "error")
+    # Dùng chung 1 thư mục cho cả hai: cần 9 ảnh
+    same = _make_images(tmp_path / "chung", [f"{i}.jpg" for i in range(8)])
+    p.image_folder = p.cover_folder = str(same)
+    assert any("cần ít nhất 9" in i.message for i in prod.validate(p) if i.level == "error")
+    _make_images(same, ["8.jpg"])
+    assert not prod.has_errors(prod.validate(p))
 
     bad = prod.Product(name="x" * 130, description="", image_folder=str(tmp_path / "khong_co"),
                        weight_text="nặng")
     errs = [i.message for i in prod.validate(bad) if i.level == "error"]
-    assert len(errs) == 4  # tên dài, thiếu mô tả, không thấy thư mục, trọng lượng
+    assert len(errs) == 5  # tên dài, thiếu mô tả, thiếu thư mục đại diện, không thấy thư mục ảnh, trọng lượng
+
+
+def test_read_excel_cover_column(tmp_path):
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Tên sản phẩm", "Mô tả", "TP", "QC", "Thư mục ảnh", "TL", "KT", "Giá", "Thư mục ảnh đại diện"])
+    ws.append(["Sản phẩm có ảnh đại diện", "MT", "", "", "D:\\sp", "100", "1x1x1", 5000, "D:\\dai dien"])
+    path = tmp_path / "c.xlsx"
+    wb.save(path)
+    p = prod.read_excel(path).products[0]
+    assert (p.price, p.cover_folder, p.image_folder) == (5000, "D:\\dai dien", "D:\\sp")
+    wb = Workbook()
+    wb.active.append(["SP không tiêu đề", "MT", "TP", "QC", "D:\\x", "100", "1x1x1", 1, 2, "S", "D:\\dd"])
+    wb.save(path)
+    assert prod.read_excel(path).products[0].cover_folder == "D:\\dd"
+
+
+def test_db_migrates_old_database(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "cu.db"
+    con = sqlite3.connect(path)
+    con.executescript("""
+        CREATE TABLE profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+            group_name TEXT NOT NULL DEFAULT '', staff TEXT NOT NULL DEFAULT '', proxy_scheme TEXT NOT NULL DEFAULT '',
+            proxy_host TEXT NOT NULL DEFAULT '', proxy_port INTEGER NOT NULL DEFAULT 0, proxy_user TEXT NOT NULL DEFAULT '',
+            proxy_pass_enc TEXT NOT NULL DEFAULT '', start_url TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+            folder TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, last_opened_at TEXT NOT NULL DEFAULT '',
+            check_ok INTEGER, check_ip TEXT NOT NULL DEFAULT '', check_country TEXT NOT NULL DEFAULT '',
+            check_latency INTEGER NOT NULL DEFAULT 0, check_error TEXT NOT NULL DEFAULT '',
+            check_at TEXT NOT NULL DEFAULT '');
+        INSERT INTO profiles (name, created_at) VALUES ('Shop cũ', '2026-12-01');
+        CREATE TABLE products (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '', ingredients TEXT NOT NULL DEFAULT '', pack_spec TEXT NOT NULL DEFAULT '',
+            image_folder TEXT NOT NULL DEFAULT '', weight_text TEXT NOT NULL DEFAULT '', size_text TEXT NOT NULL DEFAULT '',
+            price INTEGER, stock INTEGER, sku TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+        INSERT INTO products (name, created_at) VALUES ('SP cũ', '2026-12-01');
+    """)
+    con.commit()
+    con.close()
+    db = Database(path)
+    prof = db.list_profiles()[0]
+    assert prof.frame_path == ""
+    prof.frame_path = "frames/k.png"
+    assert db.update_profile(prof).frame_path == "frames/k.png"
+    assert db.list_products()[0].cover_folder == ""
+    db.close()
 
 
 def test_read_excel_with_header_and_hyperlink(tmp_path):

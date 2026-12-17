@@ -29,6 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from . import images as imgs
 from . import paths
 from .db import (
     JOB_CANCELLED,
@@ -153,6 +154,8 @@ class PostPayload:
     weight_g: int | None = None
     dims: tuple[int, int, int] | None = None  # rộng, dài, cao (cm)
     sku: str = ""
+    # Có kế hoạch ảnh thì app tự cắt 1:1, gắn khung, nén ≤2MB rồi mới tải lên (đủ 9 ảnh).
+    image_plan: object = None
 
 
 @dataclass
@@ -312,6 +315,11 @@ HINT_AMBIGUOUS = ("Trang có {n} ô có thể là \"{title}\". App đã điền 
 HINT_DIMS_ORDER = ("Các ô kích thước không ghi rõ ô nào là Rộng/Dài/Cao nên app điền theo thứ tự Rộng → Dài → Cao. "
                    "Xem ảnh chụp/tab, nếu sai thì sửa tay; để lần sau đúng, dùng extension gán từng ô "
                    "Kích thước - Rộng/Dài/Cao.")
+HINT_PREPARE = ("Kiểm tra thư mục ảnh đại diện / thư mục ảnh sản phẩm (cần ít nhất 8 ảnh khác ảnh đại diện) "
+                "và file khung của shop, rồi bấm \"Đăng lại\".")
+HINT_FRAME = "Xem ảnh đã chuẩn bị trong data/post_images. Nếu khung che ảnh hoặc bị méo, đổi file khung ở hộp thoại Sửa shop."
+HINT_IMAGE_COUNT = ("Shopee phải có đủ {n} ảnh. Bấm \"Xem tab\", tải bù ảnh còn thiếu (ảnh đã chuẩn bị nằm trong "
+                    "data/post_images) hoặc chờ ảnh tải xong rồi mới bấm Lưu.")
 HINT_MISMATCH = ("Shopee không nhận đúng giá trị (ô giới hạn ký tự, sai định dạng, hoặc app điền nhầm ô). "
                  "Xem ảnh chụp và sửa lại trong tab.")
 HINT_LOGIN = "Đăng nhập Shopee trong tab vừa mở (profile này), rồi chọn lượt này và bấm \"Đăng lại\"."
@@ -368,6 +376,7 @@ class FieldFiller:
         self.page = page
         self.cfg = cfg
         self.info: dict = {}
+        self.last_image_count: int | None = None
 
     async def find(self, key: str, spec: dict, sel: str = TEXT_FIELD_SELECTOR, allow_hidden: bool = False):
         if spec.get("selector"):
@@ -520,6 +529,7 @@ class FieldFiller:
             if counted is not None and counted - before >= len(images):
                 break
             await asyncio.sleep(0.5)
+        self.last_image_count = counted
         msg = f"Đã chọn {len(images)} ảnh ({how})"
         if counted is not None:
             msg += f", Shopee đang có {counted} ảnh"
@@ -847,15 +857,48 @@ class ShopeePoster:
             return
 
         problems = 0
+        expected = len(p.images)
+        if p.image_plan is not None:
+            # Chọn sẵn 1 ảnh đại diện + 8 ảnh; cắt 1:1, gắn khung shop, nén ≤2MB.
+            self.report(job, JOB_FILLING, "Chuẩn bị 9 ảnh")
+            self.step(job, "prepare", STEP_RUNNING, "Đang cắt ảnh 1:1, gắn khung, nén ≤2MB")
+            out_dir = paths.data_dir() / "post_images" / f"luot{job}"
+            try:
+                result = await loop.run_in_executor(None, imgs.prepare_images, p.image_plan, out_dir)
+            except Exception as exc:  # noqa: BLE001
+                self.step(job, "prepare", STEP_ERROR, str(exc), HINT_PREPARE)
+                self.step(job, "images", STEP_SKIP, "Chưa có ảnh để tải")
+                self.report(job, JOB_ERROR, "Không chuẩn bị được ảnh: " + str(exc)[:200])
+                return
+            p.images = result.paths
+            expected = imgs.TOTAL_IMAGES
+            detail = imgs.describe(result, p.image_plan)
+            if result.warnings:
+                problems += 1
+                self.step(job, "prepare", STEP_WARN, detail + ". Lưu ý: " + " ".join(result.warnings), HINT_FRAME)
+            else:
+                self.step(job, "prepare", STEP_OK, detail)
+        else:
+            self.step(job, "prepare", STEP_SKIP, "Dùng ảnh có sẵn, không cắt/gắn khung")
         if p.images:
             self.report(job, JOB_FILLING, f"Đang tải {len(p.images)} ảnh")
             self.step(job, "images", STEP_RUNNING, f"Đang tải {len(p.images)} ảnh")
             ok, msg = await filler.upload_images(p.images)
-            if ok:
-                self.step(job, "images", STEP_OK, msg + ". Hãy liếc qua tab xem ảnh đã lên đủ chưa")
-            else:
+            counted = filler.last_image_count
+            if not ok:
                 problems += 1
                 self.step(job, "images", STEP_ERROR, msg, HINT_IMAGES, await self.screenshot(page, job, "images"))
+            elif counted is not None and counted < expected:
+                problems += 1
+                self.step(job, "images", STEP_ERROR,
+                          f"{msg}. Shopee mới nhận {counted}/{expected} ảnh",
+                          HINT_IMAGE_COUNT.format(n=expected), await self.screenshot(page, job, "images"))
+            elif counted is None:
+                problems += 1
+                self.step(job, "images", STEP_WARN, msg + ". Không đọc được số ảnh trên trang",
+                          HINT_IMAGE_COUNT.format(n=expected), await self.screenshot(page, job, "images"))
+            else:
+                self.step(job, "images", STEP_OK, msg)
         else:
             self.step(job, "images", STEP_SKIP, "Sản phẩm không có ảnh")
 

@@ -34,6 +34,16 @@ def backup(db: Database, profiles_root: Path, folders: list[str], dest_dir: Path
         db.backup_to(db_copy)
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             zf.write(db_copy, "app.db")
+            # Khung ảnh của các shop (data/frames) và cấu hình form.
+            data_root = profiles_root.parent
+            frames = data_root / "frames"
+            if frames.is_dir():
+                for f in frames.iterdir():
+                    if f.is_file():
+                        zf.write(f, f"frames/{f.name}")
+            form_cfg = data_root / "shopee_form.json"
+            if form_cfg.is_file():
+                zf.write(form_cfg, "shopee_form.json")
             for folder in folders:
                 root = profiles_root / folder
                 if not root.is_dir():

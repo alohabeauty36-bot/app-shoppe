@@ -407,6 +407,17 @@ class HistoryTab(QWidget):
                     Path(path).unlink(missing_ok=True)
                 except OSError:
                     pass
+            # Ảnh đã chuẩn bị (cắt 1:1, gắn khung) của các lượt vừa xóa.
+            import shutil
+
+            from .. import paths
+
+            keep = {f"luot{j['id']}" for j in self.db.list_jobs(100000)}
+            root = paths.data_dir() / "post_images"
+            if root.is_dir():
+                for d in root.iterdir():
+                    if d.is_dir() and d.name not in keep:
+                        shutil.rmtree(d, ignore_errors=True)
             self.refresh()
             self.main.products_tab.refresh_posted()
 

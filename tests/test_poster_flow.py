@@ -29,7 +29,7 @@ async def _launch(p):
     pytest.skip("Không có trình duyệt cho Playwright")
 
 
-async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool):
+async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, plan=None, extra=None):
     from playwright.async_api import async_playwright
 
     html = FIXTURE.read_text(encoding="utf-8")
@@ -44,6 +44,8 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool):
     payload = PostPayload(job_id=1, name="Trà thảo mộc hoa cúc hộp 30 gói x 3g",
                           description="Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
                           images=images, price=125000, stock=50, weight_g=120, dims=(10, 15, 5), sku="TRA-01")
+    if plan is not None:
+        payload.images, payload.image_plan = [], plan
     reports, steps, history = [], {}, []
 
     def on_step(job, key, status, detail, hint, shot):
@@ -68,6 +70,8 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool):
                 user_saves = False
             if page and not page.is_closed():
                 saved = await page.evaluate("window.savedData || null") or saved
+                if extra is not None:
+                    extra["uploaded"] = await page.evaluate("window.uploadedNames || []")
             if task.done():
                 break
         await task
@@ -106,3 +110,51 @@ def test_two_step_form_cover_fallback_and_auto_save(tmp_path):
     assert saved and saved["price"] == "125000"
     assert reports[-1][0] == JOB_SAVED
     assert any(k == "save" and "Đã bấm Lưu" in d for k, s, d in history)  # app tự bấm Lưu
+
+
+def _make_plan(tmp_path):
+    from PIL import Image
+
+    from app_shoppe import images as imgs
+
+    (tmp_path / "dd").mkdir()
+    (tmp_path / "sp").mkdir()
+    for i in range(2):
+        Image.new("RGB", (1000, 1300), (200, 30 * i, 40)).save(tmp_path / "dd" / f"dai_dien_{i}.jpg")
+    for i in range(11):
+        Image.effect_noise((2400, 1800), 90).convert("RGB").save(tmp_path / "sp" / f"anh_{i}.jpg", quality=100)
+    frame = Image.new("RGBA", (1000, 1000), (0, 0, 0, 0))
+    for x in range(1000):
+        for y in range(40):
+            frame.putpixel((x, y), (238, 77, 45, 255))
+    frame.save(tmp_path / "khung.png")
+    return imgs.pick_images(str(tmp_path / "dd"), str(tmp_path / "sp"), frame=str(tmp_path / "khung.png"))
+
+
+def test_nine_images_prepared_and_uploaded(tmp_path):
+    from app_shoppe import images as imgs
+
+    plan = _make_plan(tmp_path)
+    extra = {}
+    reports, steps, history, saved = asyncio.run(_run_flow(
+        tmp_path, "?no_required_attrs=1&upload_ms=300", auto_save=True, user_saves=False, plan=plan, extra=extra))
+    assert steps["prepare"][0] == STEP_OK, steps["prepare"]
+    assert "khung.png" in steps["prepare"][1] and Path(plan.cover).name in steps["prepare"][1]
+    assert steps["images"][0] == STEP_OK and "có 9 ảnh" in steps["images"][1], steps["images"]
+    names = [u.split(":")[0] for u in extra["uploaded"]]
+    sizes = [int(u.split(":")[1]) for u in extra["uploaded"]]
+    assert names == ["01_dai_dien.jpg"] + [f"{i:02d}.jpg" for i in range(2, 10)]
+    assert max(sizes) <= imgs.MAX_BYTES
+    assert reports[-1][0] == JOB_SAVED  # đủ 9 ảnh, không còn vấn đề -> tự bấm Lưu
+
+
+def test_missing_images_blocks_auto_save(tmp_path):
+    from app_shoppe.db import STEP_ERROR
+
+    plan = _make_plan(tmp_path)
+    reports, steps, history, saved = asyncio.run(_run_flow(
+        tmp_path, "?no_required_attrs=1&upload_ms=300&max_images=7", auto_save=True, user_saves=True, plan=plan))
+    assert steps["images"][0] == STEP_ERROR and "7/9" in steps["images"][1], steps["images"]
+    # Thiếu ảnh -> app không tự bấm Lưu, chờ người dùng xử lý.
+    assert any(k == "save" and s == STEP_WAIT for k, s, d in history)
+    assert not any(k == "save" and "Đã bấm Lưu" in d for k, s, d in history)

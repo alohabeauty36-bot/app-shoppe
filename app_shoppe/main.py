@@ -32,6 +32,7 @@ def selftest() -> int:
     try:
         assert secret.decrypt(secret.encrypt("thử")) == "thử"
         import openpyxl  # noqa: F401  (đọc file Excel sản phẩm)
+        import PIL  # noqa: F401  (cắt ảnh 1:1, gắn khung)
         with sync_playwright():
             pass
     except Exception:

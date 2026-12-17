@@ -67,8 +67,12 @@
     $('next').disabled = !ok;
     $('next').classList.toggle('eds-button--disabled', !ok);
   };
+  // ?max_images=N: giả lập Shopee chỉ nhận N ảnh (ảnh lỗi/quá dung lượng bị loại).
+  const MAX_ACCEPT = Number(new URLSearchParams(location.search).get('max_images') || 9);
+  window.uploadedNames = [];
   $('imgInput').addEventListener('change', e => {
-    const n = e.target.files.length;
+    const n = Math.max(0, Math.min(e.target.files.length, MAX_ACCEPT - images));
+    window.uploadedNames.push(...[...e.target.files].slice(0, n).map(f => f.name + ':' + f.size));
     images += n; uploading += n; $('imgCount').textContent = images;
     if (!window.noAutoCover) $('coverBox').textContent = 'đang tải';
     setTimeout(() => { uploading -= n; refresh(); }, UPLOAD_MS);

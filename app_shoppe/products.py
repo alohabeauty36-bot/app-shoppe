@@ -5,11 +5,13 @@ File Excel (.xlsx), dữ liệu bắt đầu từ dòng 2 nếu dòng 1 là tiê
   Cột 2  Mô tả sản phẩm
   Cột 3  Thành phần
   Cột 4  Quy cách hộp (vd: 30 gói x 3 gam)
-  Cột 5  Đường dẫn thư mục ảnh trên máy (vd: D:\\Anh\\SP01)
+  Cột 5  Thư mục ảnh sản phẩm (lấy ngẫu nhiên 8 ảnh, vd: D:\\Anh\\SP01)
   Cột 6  Trọng lượng 1 hộp (vd: 100 gam, 0,5 kg)
   Cột 7  Kích thước hộp rộng x dài x cao (vd: 10 x 15 x 5 cm)
-Cột thêm (không bắt buộc): Giá, Kho hàng, SKU - theo thứ tự cột 8, 9, 10,
-hoặc đặt tiêu đề "Giá", "Kho", "SKU" ở bất kỳ cột nào sau cột 7.
+Cột thêm: Giá, Kho hàng, SKU, Thư mục ảnh đại diện - theo thứ tự cột 8, 9, 10, 11,
+hoặc đặt tiêu đề "Giá", "Kho", "SKU", "Thư mục ảnh đại diện" ở bất kỳ cột nào sau cột 7.
+Mỗi lượt đăng dùng 9 ảnh: 1 ảnh đại diện lấy ngẫu nhiên trong thư mục ảnh đại diện
++ 8 ảnh lấy ngẫu nhiên trong thư mục ảnh sản phẩm.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from urllib.parse import unquote
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 MAX_IMAGES = 9
+GALLERY_NEED = MAX_IMAGES - 1   # 8 ảnh ngoài ảnh đại diện
 NAME_MAX = 120
 NAME_MIN = 10
 DESC_MAX = 3000
@@ -35,12 +38,13 @@ class Product:
     description: str = ""
     ingredients: str = ""
     pack_spec: str = ""
-    image_folder: str = ""
+    image_folder: str = ""      # thư mục ảnh sản phẩm (8 ảnh ngẫu nhiên)
     weight_text: str = ""
     size_text: str = ""
     price: int | None = None
     stock: int | None = None
     sku: str = ""
+    cover_folder: str = ""      # thư mục ảnh đại diện (1 ảnh ngẫu nhiên)
     source_row: int = 0
     created_at: str = ""
 
@@ -54,6 +58,9 @@ class Product:
 
     def images(self) -> list[Path]:
         return list_images(self.image_folder)
+
+    def cover_images(self) -> list[Path]:
+        return list_images(self.cover_folder)
 
     def full_description(self) -> str:
         return compose_description(self.description, self.ingredients, self.pack_spec)
@@ -203,19 +210,32 @@ def validate(product: Product, default_price: int | None = None,
     elif len(desc) > DESC_MAX:
         issues.append(Issue("error", f"Mô tả (gồm thành phần, quy cách) dài {len(desc)} ký tự, tối đa {DESC_MAX}"))
 
-    if not product.image_folder:
-        issues.append(Issue("error", "Thiếu đường dẫn thư mục ảnh"))
-    elif not Path(product.image_folder).is_dir():
-        issues.append(Issue("error", f"Không thấy thư mục ảnh: {product.image_folder}"))
+    covers: list[Path] = []
+    if not product.cover_folder:
+        issues.append(Issue("error", "Thiếu thư mục ảnh đại diện"))
+    elif not Path(product.cover_folder).is_dir():
+        issues.append(Issue("error", f"Không thấy thư mục ảnh đại diện: {product.cover_folder}"))
     else:
-        imgs = product.images()
-        if not imgs:
-            issues.append(Issue("error", "Thư mục không có ảnh .jpg/.png"))
-        elif len(imgs) > MAX_IMAGES:
-            issues.append(Issue("warn", f"Có {len(imgs)} ảnh, chỉ đăng {MAX_IMAGES} ảnh đầu (xếp theo tên file)"))
-        empty = [i.name for i in imgs[:MAX_IMAGES] if i.stat().st_size == 0]
-        if empty:
-            issues.append(Issue("error", "Ảnh rỗng: " + ", ".join(empty)))
+        covers = product.cover_images()
+        if not covers:
+            issues.append(Issue("error", "Thư mục ảnh đại diện không có ảnh .jpg/.png"))
+
+    gallery: list[Path] = []
+    if not product.image_folder:
+        issues.append(Issue("error", "Thiếu thư mục ảnh sản phẩm"))
+    elif not Path(product.image_folder).is_dir():
+        issues.append(Issue("error", f"Không thấy thư mục ảnh sản phẩm: {product.image_folder}"))
+    else:
+        gallery = product.images()
+        same = bool(covers) and Path(product.cover_folder).resolve() == Path(product.image_folder).resolve()
+        usable = len(gallery) - (1 if same else 0)
+        if usable < GALLERY_NEED:
+            need = GALLERY_NEED + (1 if same else 0)
+            issues.append(Issue("error", f"Thư mục ảnh sản phẩm có {len(gallery)} ảnh, cần ít nhất {need} "
+                                         f"để đăng đủ 9 ảnh"))
+    empty = sorted({i.name for i in covers + gallery if i.stat().st_size == 0})
+    if empty:
+        issues.append(Issue("error", "Ảnh rỗng: " + ", ".join(empty[:5])))
 
     if product.weight_grams is None:
         issues.append(Issue("error", f"Không đọc được trọng lượng: {product.weight_text!r}"))
@@ -240,6 +260,8 @@ _OPTIONAL_HEADERS = {
     "price": ("giá", "gia", "giá bán", "gia ban", "price"),
     "stock": ("kho", "kho hàng", "kho hang", "tồn kho", "ton kho", "số lượng", "so luong", "stock"),
     "sku": ("sku", "mã sku", "ma sku", "mã sản phẩm", "ma san pham"),
+    "cover": ("thư mục ảnh đại diện", "thu muc anh dai dien", "ảnh đại diện", "anh dai dien",
+              "thư mục ảnh bìa", "ảnh bìa", "anh bia", "cover"),
 }
 
 
@@ -279,7 +301,7 @@ def read_excel(path: Path | str) -> ExcelResult:
         return result
 
     start = 0
-    optional_cols = {"price": 7, "stock": 8, "sku": 9}  # chỉ số 0-based mặc định
+    optional_cols = {"price": 7, "stock": 8, "sku": 9, "cover": 10}  # chỉ số 0-based mặc định
     if _looks_like_header(rows[0]):
         start = 1
         found = {}
@@ -320,6 +342,8 @@ def read_excel(path: Path | str) -> ExcelResult:
         p.price = parse_int(price_cell.value) if price_cell is not None else None
         p.stock = parse_int(stock_cell.value) if stock_cell is not None else None
         p.sku = _text(sku_cell.value) if sku_cell is not None else ""
+        cover_cell = get(row, optional_cols.get("cover"))
+        p.cover_folder = normalize_folder(_cell_value(cover_cell)) if cover_cell is not None else ""
         result.products.append(p)
     return result
 
@@ -332,20 +356,21 @@ def write_template(path: Path | str) -> None:
     ws = wb.active
     ws.title = "San pham"
     headers = ["Tên sản phẩm", "Mô tả sản phẩm", "Thành phần", "Quy cách hộp",
-               "Thư mục ảnh", "Trọng lượng 1 hộp", "Kích thước hộp (rộng x dài x cao)",
-               "Giá", "Kho hàng", "SKU"]
+               "Thư mục ảnh sản phẩm (8 ảnh)", "Trọng lượng 1 hộp", "Kích thước hộp (rộng x dài x cao)",
+               "Giá", "Kho hàng", "SKU", "Thư mục ảnh đại diện"]
     ws.append(headers)
     ws.append([
         "Trà thảo mộc ABC hộp 30 gói x 3g",
         "Trà thảo mộc ABC giúp thư giãn, dễ ngủ. Pha 1 gói với 150ml nước nóng, ủ 5 phút.",
         "Hoa cúc, cỏ ngọt, lá sen",
         "30 gói x 3 gam",
-        r"D:\Anh san pham\Tra ABC",
+        r"D:\Anh san pham\Tra ABC\Anh khac",
         "100 gam",
         "10 x 15 x 5",
         125000, 50, "TRA-ABC-30",
+        r"D:\Anh san pham\Tra ABC\Anh dai dien",
     ])
-    widths = [40, 60, 30, 18, 35, 16, 26, 12, 10, 14]
+    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38]
     for i, w in enumerate(widths):
         ws.column_dimensions[chr(ord("A") + i)].width = w
     for cell in ws[1]:

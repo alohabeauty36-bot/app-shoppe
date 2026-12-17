@@ -47,7 +47,7 @@ class ProfileDialog(QDialog):
         self._signals.done.connect(self._on_check_done)
 
         self.setWindowTitle("Sửa profile" if profile else "Thêm profile")
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(620)
 
         self.name_edit = QLineEdit()
         self.name_edit.setPlaceholderText("Ví dụ: Shop Mỹ phẩm 01")
@@ -76,6 +76,10 @@ class ProfileDialog(QDialog):
         self.note_edit = QPlainTextEdit()
         self.note_edit.setFixedHeight(70)
 
+        from .image_widgets import FrameField
+
+        self.frame_field = FrameField(profile.frame_path if profile else "")
+
         form = QFormLayout()
         form.addRow("Tên shop *", self.name_edit)
         form.addRow("Nhóm", self.group_combo)
@@ -83,6 +87,7 @@ class ProfileDialog(QDialog):
         form.addRow("Proxy", proxy_row)
         form.addRow("", self.check_label)
         form.addRow("Trang mở đầu", self.url_edit)
+        form.addRow("Khung ảnh sản phẩm", self.frame_field)
         form.addRow("Ghi chú", self.note_edit)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -184,6 +189,15 @@ class ProfileDialog(QDialog):
         base.proxy = proxy
         base.start_url = self.url_edit.text().strip()
         base.note = self.note_edit.toPlainText().strip()
+        frame_errors = self.frame_field.errors()
+        if frame_errors:
+            QMessageBox.warning(self, "Khung ảnh không dùng được", "\n".join(frame_errors))
+            return
+        try:
+            base.frame_path = self.frame_field.value_to_store()
+        except OSError as exc:
+            QMessageBox.warning(self, "Khung ảnh", f"Không chép được file khung: {exc}")
+            return
         self.result_profile = base
         self.accept()
 

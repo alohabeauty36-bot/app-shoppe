@@ -69,9 +69,12 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, pla
                 await page.click("#save")  # người dùng tự bấm Lưu
                 user_saves = False
             if page and not page.is_closed():
-                saved = await page.evaluate("window.savedData || null") or saved
-                if extra is not None:
-                    extra["uploaded"] = await page.evaluate("window.uploadedNames || []")
+                try:  # trang có thể đang chuyển (bấm Lưu) đúng lúc đọc
+                    saved = await page.evaluate("window.savedData || null") or saved
+                    if extra is not None:
+                        extra["uploaded"] = await page.evaluate("window.uploadedNames || []") or extra.get("uploaded")
+                except Exception:  # noqa: BLE001
+                    pass
             if task.done():
                 break
         await task

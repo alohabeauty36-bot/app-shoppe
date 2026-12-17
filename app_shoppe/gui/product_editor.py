@@ -14,6 +14,7 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QImageReader, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCompleter,
     QDialog,
     QFileDialog,
@@ -25,6 +26,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QStackedWidget,
     QVBoxLayout,
@@ -40,9 +42,11 @@ from ..products import (
     GALLERY_NEED,
     NAME_MAX,
     NAME_MIN,
+    PRODUCT_LINES,
     Issue,
     Product,
     compose_description,
+    guess_product_line,
     list_images,
     normalize_folder,
     normalize_shelf_life,
@@ -64,7 +68,7 @@ class Section:
 
 
 SECTIONS = [
-    Section("basic", "Thông tin cơ bản", "Tên, mô tả, thành phần", "file"),
+    Section("basic", "Thông tin cơ bản", "Tên, dòng sản phẩm, mô tả", "file"),
     Section("images", "Hình ảnh", "Ảnh đại diện + 8 ảnh", "image"),
     Section("shipping", "Vận chuyển", "Trọng lượng, kích thước", "truck"),
     Section("sales", "Giá & kho hàng", "Giá, kho, SKU", "tag"),
@@ -488,8 +492,28 @@ class ProductDialog(QDialog):
         self.ingredients.setPlaceholderText("vd Hoa cúc, cỏ ngọt, cam thảo")
         self.pack = self._edit("description", "vd 30 gói x 3 gam")
 
+        # Dòng sản phẩm: chọn đúng 1 (Trà / Cà phê / Ngũ cốc / Khác)
+        self.line_group = QButtonGroup(self)
+        self.line_group.setExclusive(True)
+        self.line_buttons: dict[str, QRadioButton] = {}
+        line_row = QHBoxLayout()
+        line_row.setContentsMargins(0, 6, 0, 0)
+        line_row.setSpacing(22)
+        for line in PRODUCT_LINES:
+            rb = QRadioButton(line)
+            rb.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.line_group.addButton(rb)
+            self.line_buttons[line] = rb
+            line_row.addWidget(rb)
+        line_row.addStretch(1)
+        self.line_group.buttonClicked.connect(self._line_clicked)
+        self._line_auto = False    # True: chưa tự chọn, app chọn theo tên đang gõ
+        self.line_hint = _Hint()
+        self.name.textChanged.connect(self._follow_name)
+
         form = _form()
         form.addRow(_label("Tên sản phẩm", True), _stack(self.name, _hint_row(self.name_hint, self.name_count)))
+        form.addRow(_label("Dòng sản phẩm", True), _stack(line_row, self.line_hint))
         form.addRow(_label("Mô tả", True), _stack(self.desc, _hint_row(self.desc_hint, self.desc_count)))
         form.addRow(_label("Thành phần"), _stack(self.ingredients, _Hint("Thêm vào cuối mô tả: \"Thành phần: ...\"")))
         form.addRow(_label("Quy cách hộp"), _stack(self.pack, _Hint("Thêm vào cuối mô tả: \"Quy cách: ...\"")))
@@ -651,6 +675,33 @@ class ProductDialog(QDialog):
                 QMessageBox.information(self, f"Tối đa {CERT_FILES_MAX} tệp",
                                         f"Shopee chỉ nhận {CERT_FILES_MAX} tệp, app giữ {CERT_FILES_MAX} tệp đầu.")
 
+    # -------------------------------------------------------------- dòng sản phẩm
+    def product_line(self) -> str:
+        btn = self.line_group.checkedButton()
+        return btn.text() if btn else ""
+
+    def set_product_line(self, line: str) -> None:
+        btn = self.line_buttons.get(line)
+        if btn:
+            btn.setChecked(True)
+        self._show_line_hint()
+
+    def _line_clicked(self, _btn=None) -> None:
+        self._line_auto = False
+        self._show_line_hint()
+        self._changed("line")
+
+    def _follow_name(self, text: str) -> None:
+        if self._line_auto:
+            self.set_product_line(guess_product_line(text))
+
+    def _show_line_hint(self) -> None:
+        if self._line_auto:
+            self.line_hint.show_text(f"App chọn theo tên: {self.product_line()}. Bấm để chọn lại.")
+        else:
+            self.line_hint.show_text(f"Đã chọn: {self.product_line()}" if self.product_line()
+                                     else "Chọn 1 trong 4 dòng.", "ok" if self.product_line() else "")
+
     # -------------------------------------------------------------- dữ liệu
     def _fill(self, p: Product) -> None:
         if self.original:
@@ -673,6 +724,9 @@ class ProductDialog(QDialog):
         self.maker_address.setText(p.maker_address)
         self.cert_number.setText(p.cert_number)
         self.cert_files.setText(p.cert_files)
+        # Chưa có dòng sản phẩm (sản phẩm mới): tự chọn theo tên cho tới khi bạn bấm chọn
+        self._line_auto = p.product_line not in PRODUCT_LINES
+        self.set_product_line(p.product_line if not self._line_auto else guess_product_line(p.name))
 
     def _collect(self) -> Product:
         """Sản phẩm theo nội dung đang nhập (bản sao, chưa đụng tới sản phẩm gốc)."""
@@ -695,6 +749,7 @@ class ProductDialog(QDialog):
         p.maker_address = self.maker_address.text().strip()
         p.cert_number = self.cert_number.text().strip()
         p.cert_files = "; ".join(normalize_folder(x) for x in self.cert_files.text().split(";") if x.strip())
+        p.product_line = self.product_line() or guess_product_line(p.name)
         return p
 
     def issues(self) -> list[Issue]:

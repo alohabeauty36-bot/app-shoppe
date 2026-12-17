@@ -112,3 +112,28 @@ def test_certificate_section(app, tmp_path):
     dlg.cert_number.setText("HD-02")
     dlg._save()
     assert dlg.result_product.cert_number == "HD-02" and dlg.result_product.cert_files == str(doc)
+
+
+def test_product_line_radio_single_choice(app, tmp_path):
+    p = _good(tmp_path)
+    p.product_line = "Cà phê"
+    dlg = ProductDialog(None, p)
+    assert dlg.product_line() == "Cà phê"
+    assert sum(b.isChecked() for b in dlg.line_buttons.values()) == 1
+    dlg.line_buttons["Ngũ cốc"].click()
+    assert dlg.product_line() == "Ngũ cốc"
+    assert sum(b.isChecked() for b in dlg.line_buttons.values()) == 1
+    dlg.name.setText("Trà xanh hộp 20 gói")        # đã chọn tay: không đổi theo tên
+    assert dlg.product_line() == "Ngũ cốc"
+    dlg._save()
+    assert dlg.result_product.product_line == "Ngũ cốc"
+
+
+def test_new_product_line_follows_name_until_clicked(app):
+    dlg = ProductDialog(None)
+    assert dlg.product_line() == "Khác"
+    dlg.name.setText("Cà phê rang xay 500g")
+    assert dlg.product_line() == "Cà phê"
+    dlg.line_buttons["Trà"].click()
+    dlg.name.setText("Ngũ cốc dinh dưỡng")
+    assert dlg.product_line() == "Trà"

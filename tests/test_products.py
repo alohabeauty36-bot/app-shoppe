@@ -284,3 +284,62 @@ def test_certificate_fields_excel_db_and_validation(tmp_path):
     db = Database(tmp_path / "app.db")
     saved = db.get_product(db.add_product(a).id)
     assert saved.cert_number == "HD-01" and saved.cert_files == str(folder)
+
+
+@pytest.mark.parametrize("text,out", [
+    ("Trà", "Trà"), ("tra", "Trà"), ("TRÀ", "Trà"), ("Cà phê", "Cà phê"), ("cafe", "Cà phê"),
+    ("ca phe", "Cà phê"), ("Ngũ cốc", "Ngũ cốc"), ("ngu coc", "Ngũ cốc"), ("Khác", "Khác"), ("khac", "Khác"),
+    ("", ""), ("bánh", ""),
+])
+def test_normalize_product_line(text, out):
+    assert prod.normalize_product_line(text) == out
+
+
+@pytest.mark.parametrize("name,out", [
+    ("Trà thảo mộc ABC hộp 30 gói", "Trà"), ("Cà phê rang xay 500g", "Cà phê"), ("Cafe sữa hòa tan", "Cà phê"),
+    ("Bột ngũ cốc dinh dưỡng", "Ngũ cốc"), ("Mật ong rừng 500ml", "Khác"), ("", "Khác"),
+])
+def test_guess_product_line(name, out):
+    assert prod.guess_product_line(name) == out
+
+
+def test_product_line_excel_template_and_db(tmp_path):
+    from openpyxl import Workbook
+
+    from app_shoppe.db import Database
+
+    path = tmp_path / "mau.xlsx"
+    prod.write_template(path)
+    assert prod.read_excel(path).products[0].product_line == "Trà"
+
+    path = tmp_path / "sp.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Tên sản phẩm", "Mô tả", "", "", "", "Trọng lượng", "", "Dòng sản phẩm"])
+    ws.append(["Cà phê hạt A 500g", "Mô tả", "", "", "", "500 g", "", ""])          # trống: đoán theo tên
+    ws.append(["Hộp quà tết B", "Mô tả", "", "", "", "500 g", "", "ngu coc"])
+    ws.append(["Trà C hộp 30 gói", "Mô tả", "", "", "", "100 g", "", "bánh kẹo"])   # không rõ: đoán + báo
+    wb.save(path)
+    res = prod.read_excel(path)
+    assert [p.product_line for p in res.products] == ["Cà phê", "Ngũ cốc", "Trà"]
+    assert any("bánh kẹo" in e for e in res.errors)
+
+    db = Database(tmp_path / "app.db")
+    saved = db.get_product(db.add_product(res.products[1]).id)
+    assert saved.product_line == "Ngũ cốc"
+
+
+def test_old_database_gets_product_line_from_name(tmp_path):
+    import sqlite3
+
+    from app_shoppe.db import Database
+
+    path = tmp_path / "old.db"
+    Database(path).close()
+    con = sqlite3.connect(path)
+    con.execute("ALTER TABLE products DROP COLUMN product_line")
+    con.execute("INSERT INTO products (name, created_at) VALUES ('Cà phê phin 250g', 'x'), ('Mật ong', 'x')")
+    con.commit()
+    con.close()
+    db = Database(path)
+    assert [p.product_line for p in db.list_products()] == ["Cà phê", "Khác"]

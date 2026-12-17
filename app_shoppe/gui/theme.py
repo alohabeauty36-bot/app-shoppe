@@ -297,6 +297,10 @@ QCheckBox::indicator:hover {{ border-color: {PRIMARY}; }}
 QCheckBox::indicator:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; image: url("{CHECK_SVG}"); }}
 QCheckBox::indicator:disabled {{ background: #F1F2F5; border-color: #D5D9E0; }}
 QCheckBox::indicator:checked:disabled {{ background: #F5B9A3; border-color: #F5B9A3; }}
+QRadioButton::indicator {{ width: 14px; height: 14px; border: 1px solid #BFC5CF; border-radius: 8px; background: white; }}
+QRadioButton::indicator:hover {{ border-color: {PRIMARY}; }}
+QRadioButton::indicator:checked {{ border: 5px solid {PRIMARY}; width: 6px; height: 6px; background: white; }}
+QRadioButton::indicator:disabled {{ background: #F1F2F5; border-color: #D5D9E0; }}
 QSplitter::handle {{ background: transparent; }}
 QSplitter::handle:vertical {{ height: 8px; }}
 QSplitter::handle:horizontal {{ width: 8px; }}

@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.10.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.10.1.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -61,6 +61,7 @@ Dòng 1 là tiêu đề, mỗi dòng sau là một sản phẩm. Trang Sản ph�
 | 7 | Kích thước hộp rộng x dài x cao | 10 x 15 x 5 (cm; viết thêm `mm` nếu đo bằng mm) |
 | 8, 9, 10 | *(không bắt buộc)* Giá, Kho hàng, SKU | 125000, 50, TRA-ABC |
 | 11 | **Thư mục ảnh đại diện** | `D:\Anh san pham\Tra ABC\Anh dai dien` |
+| 19 | **Dòng sản phẩm**: Trà / Cà phê / Ngũ cốc / Khác (file mẫu có danh sách chọn; gõ không dấu cũng được, để trống thì app đoán theo tên) | Trà |
 
 - Mô tả đăng lên Shopee = cột 2 + "Thành phần: ..." + "Quy cách: ...". Tối đa 3.000 ký tự.
 - Ảnh (từ 0.6.0): mỗi lần đăng lên mỗi shop dùng **đủ 9 ảnh**, chọn ngẫu nhiên lại cho từng shop:
@@ -88,12 +89,13 @@ Cửa sổ chia thành **5 mục** ở cột trái, bấm để chuyển (hoặc
 
 | Mục | Gồm |
 |---|---|
-| Thông tin cơ bản | Tên (đếm ký tự /120), Mô tả (đếm cả Thành phần + Quy cách /3.000), Thành phần, Quy cách hộp |
+| Thông tin cơ bản | Tên (đếm ký tự /120), **Dòng sản phẩm** (tích chọn 1: Trà / Cà phê / Ngũ cốc / Khác), Mô tả (đếm cả Thành phần + Quy cách /3.000), Thành phần, Quy cách hộp |
 | Hình ảnh | Thư mục ảnh đại diện và thư mục ảnh sản phẩm, có **ảnh thu nhỏ**, số ảnh, nút mở thư mục, nút **Xem thử 9 ảnh với khung của shop** |
 | Vận chuyển | Trọng lượng, kích thước. Dòng dưới ô cho biết app hiểu thế nào (vd "0,5 kg" → 500 g; "10 x 15 x 5" → Rộng 10 × Dài 15 × Cao 5 cm) |
 | Giá & kho hàng | Giá, kho, SKU (gõ chữ vào ô Giá/Kho sẽ báo lỗi) |
 | Thông tin chi tiết | Thương hiệu, Xuất xứ (gõ vài chữ để chọn nhanh), Hạn sử dụng ("1 năm" → 12 tháng), Tên/Địa chỉ tổ chức chịu trách nhiệm sản xuất, đếm ký tự /80 |
 
+- **Dòng sản phẩm** (từ 0.10.1): sản phẩm mới được app tự chọn theo tên đang gõ ("Cà phê rang xay..." → Cà phê), bấm chọn tay thì app thôi tự đổi. Sản phẩm có từ bản cũ được đoán theo tên một lần khi mở app; không đoán được thì là **Khác**. Trang Sản phẩm có cột **Dòng SP**, ô tìm kiếm tìm được theo dòng (vd gõ "cà phê").
 - Mỗi mục có **huy hiệu**: số thứ tự (chưa xem), **✓** (đủ), **n lưu ý** (vàng, vẫn đăng được), **n lỗi** (đỏ, phải sửa mới đăng được). Lỗi hiện ngay dưới đúng ô.
 - Sản phẩm mới: lỗi chỉ tô đỏ sau khi bạn đã gõ vào ô hoặc đã chuyển sang mục khác, nên form trống không đỏ cả trang.
 - Sửa sản phẩm đang lỗi (vd nhấp đúp từ cột "Kiểm tra"): cửa sổ mở thẳng tới mục có lỗi đầu tiên.

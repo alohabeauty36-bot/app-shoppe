@@ -32,9 +32,10 @@ from . import theme
 from .product_dialogs import PostDialog, ProductDialog
 from .widgets import ActionBar, EmptyState, StatsBar
 
-COLUMNS = ["ID", "Tên sản phẩm", "Quy cách", "Ảnh ĐD/khác", "Cân nặng", "Kích thước (cm)", "Giá", "Kho", "SKU",
+COLUMNS = ["ID", "Tên sản phẩm", "Dòng SP", "Quy cách", "Ảnh ĐD/khác", "Cân nặng", "Kích thước (cm)", "Giá", "Kho", "SKU",
            "Kiểm tra", "Đã đăng"]
-(C_ID, C_NAME, C_PACK, C_IMG, C_WEIGHT, C_SIZE, C_PRICE, C_STOCK, C_SKU, C_CHECK, C_POSTED) = range(len(COLUMNS))
+(C_ID, C_NAME, C_LINE, C_PACK, C_IMG, C_WEIGHT, C_SIZE, C_PRICE, C_STOCK, C_SKU, C_CHECK,
+ C_POSTED) = range(len(COLUMNS))
 
 
 def _open_path(path: Path) -> None:
@@ -111,7 +112,8 @@ class ProductsTab(QWidget):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
         header.setSortIndicator(C_ID, Qt.SortOrder.AscendingOrder)
-        for col, w in ((C_ID, 50), (C_NAME, 300), (C_PACK, 120), (C_IMG, 100), (C_WEIGHT, 84), (C_SIZE, 120),
+        for col, w in ((C_ID, 50), (C_NAME, 300), (C_LINE, 80), (C_PACK, 120), (C_IMG, 100), (C_WEIGHT, 84),
+                       (C_SIZE, 120),
                        (C_PRICE, 90), (C_STOCK, 60), (C_SKU, 100), (C_CHECK, 200)):
             self.table.setColumnWidth(col, w)
         self.table.doubleClicked.connect(lambda _: self.edit_product())
@@ -186,6 +188,7 @@ class ProductsTab(QWidget):
             cells = {
                 C_ID: id_item,
                 C_NAME: it(p.name),
+                C_LINE: it(p.product_line),
                 C_PACK: it(p.pack_spec),
                 C_IMG: it(f"{n_cover}/{n_img}"),
                 C_WEIGHT: it(f"{weight} g" if weight else p.weight_text),
@@ -235,7 +238,7 @@ class ProductsTab(QWidget):
         for r in range(self.table.rowCount()):
             pid = int(self.table.item(r, C_ID).data(Qt.ItemDataRole.UserRole))
             p = self.products.get(pid)
-            hay = f"{p.name} {p.sku} {p.pack_spec}".lower() if p else ""
+            hay = f"{p.name} {p.sku} {p.pack_spec} {p.product_line}".lower() if p else ""
             self.table.setRowHidden(r, bool(text) and text not in hay)
 
     def _update_actions(self) -> None:

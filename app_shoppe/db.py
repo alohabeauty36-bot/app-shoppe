@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS products (
     maker_address TEXT NOT NULL DEFAULT '',
     cert_number   TEXT NOT NULL DEFAULT '',
     cert_files    TEXT NOT NULL DEFAULT '',
+    product_line  TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS post_jobs (
@@ -198,11 +199,19 @@ class Database:
             ("products", "maker_address", "TEXT NOT NULL DEFAULT ''"),
             ("products", "cert_number", "TEXT NOT NULL DEFAULT ''"),
             ("products", "cert_files", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "product_line", "TEXT NOT NULL DEFAULT ''"),
             ("profiles", "frame_path", "TEXT NOT NULL DEFAULT ''"),
         ):
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if column not in cols:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        # Sản phẩm cũ chưa có Dòng sản phẩm: đoán theo tên (Trà / Cà phê / Ngũ cốc / Khác)
+        from .products import guess_product_line
+
+        rows = self.conn.execute("SELECT id, name FROM products WHERE product_line=''").fetchall()
+        for row in rows:
+            self.conn.execute("UPDATE products SET product_line=? WHERE id=?",
+                              (guess_product_line(row["name"]), row["id"]))
 
     def close(self) -> None:
         with self._lock:
@@ -323,7 +332,8 @@ class Database:
     # ---------------- sản phẩm ----------------
     _PRODUCT_COLS = ("name", "description", "ingredients", "pack_spec", "image_folder",
                      "weight_text", "size_text", "price", "stock", "sku", "cover_folder",
-                     "brand", "origin", "shelf_life", "maker_name", "maker_address", "cert_number", "cert_files")
+                     "brand", "origin", "shelf_life", "maker_name", "maker_address", "cert_number", "cert_files",
+                     "product_line")
 
     def _row_to_product(self, row: sqlite3.Row):
         from .products import Product

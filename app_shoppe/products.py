@@ -10,8 +10,9 @@ File Excel (.xlsx), dữ liệu bắt đầu từ dòng 2 nếu dòng 1 là tiê
   Cột 7  Kích thước hộp rộng x dài x cao (vd: 10 x 15 x 5 cm)
 Cột thêm: Giá, Kho hàng, SKU, Thư mục ảnh đại diện, Thương hiệu, Xuất xứ, Hạn sử dụng,
 Tên tổ chức chịu trách nhiệm sản xuất, Địa chỉ tổ chức chịu trách nhiệm sản xuất,
-Số chứng từ, Tài liệu chứng từ (tối đa 3 tệp .jpg/.png/.pdf, cách nhau bằng dấu ; hoặc 1 thư mục) -
-theo thứ tự cột 8 đến 18, hoặc đặt đúng tiêu đề đó ở bất kỳ cột nào sau cột 7.
+Số chứng từ, Tài liệu chứng từ (tối đa 3 tệp .jpg/.png/.pdf, cách nhau bằng dấu ; hoặc 1 thư mục),
+Dòng sản phẩm (Trà / Cà phê / Ngũ cốc / Khác; để trống thì app đoán theo tên) -
+theo thứ tự cột 8 đến 19, hoặc đặt đúng tiêu đề đó ở bất kỳ cột nào sau cột 7.
 Mỗi lượt đăng dùng 9 ảnh: 1 ảnh đại diện lấy ngẫu nhiên trong thư mục ảnh đại diện
 + 8 ảnh lấy ngẫu nhiên trong thư mục ảnh sản phẩm.
 """
@@ -35,6 +36,13 @@ CERT_FILES_MAX = 3
 CERT_EXTS = {".jpg", ".jpeg", ".png", ".pdf"}
 NAME_MIN = 10
 DESC_MAX = 3000
+
+# Dòng sản phẩm: chọn đúng 1 trong các giá trị này
+LINE_TEA = "Trà"
+LINE_COFFEE = "Cà phê"
+LINE_CEREAL = "Ngũ cốc"
+LINE_OTHER = "Khác"
+PRODUCT_LINES = (LINE_TEA, LINE_COFFEE, LINE_CEREAL, LINE_OTHER)
 
 
 @dataclass
@@ -60,6 +68,7 @@ class Product:
     # Chứng từ sản phẩm (popup "Chỉnh sửa Chứng từ Sản phẩm"): số chứng từ + tối đa 3 tệp
     cert_number: str = ""
     cert_files: str = ""        # đường dẫn tệp, cách nhau bằng ";" - hoặc 1 thư mục
+    product_line: str = ""      # Dòng sản phẩm: Trà | Cà phê | Ngũ cốc | Khác ("" = chưa chọn)
     source_row: int = 0
     created_at: str = ""
 
@@ -105,6 +114,41 @@ def split_cert_files(text: str) -> list[Path]:
         else:
             out.append(p)
     return out
+
+
+def _plain(text: str) -> str:
+    """Chữ thường, bỏ dấu tiếng Việt: "Cà Phê" -> "ca phe"."""
+    t = unicodedata.normalize("NFD", str(text or "")).replace("đ", "d").replace("Đ", "D")
+    t = "".join(c for c in t if unicodedata.category(c) != "Mn").lower()
+    return re.sub(r"\s+", " ", t).strip()
+
+
+_LINE_WORDS = {
+    LINE_TEA: ("tra", "tea"),
+    LINE_COFFEE: ("ca phe", "caphe", "cafe", "coffee", "cf"),
+    LINE_CEREAL: ("ngu coc", "ngucoc", "cereal", "granola", "yen mach", "oat"),
+    LINE_OTHER: ("khac", "other"),
+}
+
+
+def normalize_product_line(text: str) -> str:
+    """ "tra" / "Trà" -> "Trà"; "cafe" -> "Cà phê"; "ngu coc" -> "Ngũ cốc"; không rõ -> ""."""
+    t = _plain(text)
+    if not t:
+        return ""
+    for line, words in _LINE_WORDS.items():
+        if t == _plain(line) or t in words:
+            return line
+    return ""
+
+
+def guess_product_line(name: str) -> str:
+    """Đoán dòng sản phẩm theo tên; không đoán được thì là "Khác"."""
+    t = f" {re.sub(r'[^a-z0-9 ]', ' ', _plain(name))} "
+    for line in (LINE_COFFEE, LINE_CEREAL, LINE_TEA):  # "trà sữa cà phê" -> Cà phê trước
+        if any(f" {w} " in t for w in _LINE_WORDS[line] if w != "cf"):
+            return line
+    return LINE_OTHER
 
 
 def normalize_shelf_life(text: str) -> str:
@@ -363,6 +407,8 @@ _OPTIONAL_HEADERS = {
                    "tệp chứng từ", "chứng từ", "chung tu"),
     "maker_address": ("địa chỉ tổ chức chịu trách nhiệm sản xuất", "dia chi to chuc chiu trach nhiem san xuat",
                       "địa chỉ tổ chức sản xuất", "địa chỉ sản xuất", "địa chỉ nhà sản xuất", "dia chi san xuat"),
+    "product_line": ("dòng sản phẩm", "dong san pham", "loại sản phẩm", "loai san pham", "nhóm sản phẩm",
+                     "nhom san pham", "dòng", "loại"),
 }
 _TEXT_ATTRS = ("brand", "origin", "shelf_life", "maker_name", "maker_address", "cert_number")
 
@@ -405,7 +451,7 @@ def read_excel(path: Path | str) -> ExcelResult:
     start = 0
     optional_cols = {"price": 7, "stock": 8, "sku": 9, "cover": 10,  # chỉ số 0-based mặc định
                      "brand": 11, "origin": 12, "shelf_life": 13, "maker_name": 14, "maker_address": 15,
-                     "cert_number": 16, "cert_files": 17}
+                     "cert_number": 16, "cert_files": 17, "product_line": 18}
     if _looks_like_header(rows[0]):
         start = 1
         found = {}
@@ -455,6 +501,12 @@ def read_excel(path: Path | str) -> ExcelResult:
         if cert_cell is not None:
             link = _cell_value(cert_cell)
             p.cert_files = "; ".join(normalize_folder(x) for x in re.split(r"[;\n\r]+", _text(link)) if x.strip())
+        line_cell = get(row, optional_cols.get("product_line"))
+        line_text = _text(line_cell.value) if line_cell is not None else ""
+        p.product_line = normalize_product_line(line_text) or guess_product_line(name)
+        if line_text and not normalize_product_line(line_text):
+            result.errors.append(f"Dòng {r_index}: dòng sản phẩm {line_text!r} không rõ "
+                                 f"(chọn Trà / Cà phê / Ngũ cốc / Khác), app đặt là {p.product_line}")
         result.products.append(p)
     return result
 
@@ -470,7 +522,7 @@ def write_template(path: Path | str) -> None:
                "Thư mục ảnh sản phẩm (8 ảnh)", "Trọng lượng 1 hộp", "Kích thước hộp (rộng x dài x cao)",
                "Giá", "Kho hàng", "SKU", "Thư mục ảnh đại diện", "Thương hiệu", "Xuất xứ", "Hạn sử dụng",
                "Tên tổ chức chịu trách nhiệm sản xuất", "Địa chỉ tổ chức chịu trách nhiệm sản xuất",
-               "Số chứng từ", "Tài liệu chứng từ"]
+               "Số chứng từ", "Tài liệu chứng từ", "Dòng sản phẩm"]
     ws.append(headers)
     ws.append([
         "Trà thảo mộc ABC hộp 30 gói x 3g",
@@ -485,10 +537,19 @@ def write_template(path: Path | str) -> None:
         "Trà Mộc Tâm", "Việt Nam", "12 tháng",
         "Công ty ABC", "Số 1 đường ABC, Quận 1, TP. Hồ Chí Minh",
         "HD-0012345", r"D:\Chung tu\Tra ABC\hoa_don.pdf; D:\Chung tu\Tra ABC\giay_phep.jpg",
+        LINE_TEA,
     ])
-    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38, 18, 14, 14, 34, 44, 16, 50]
+    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38, 18, 14, 14, 34, 44, 16, 50, 16]
     for i, w in enumerate(widths):
-        ws.column_dimensions[chr(ord("A") + i)].width = w  # tối đa 18 cột (A-R)
+        ws.column_dimensions[chr(ord("A") + i)].width = w  # tối đa 19 cột (A-S)
+    # Ô Dòng sản phẩm: danh sách chọn 1 trong 4 giá trị
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    dv = DataValidation(type="list", formula1='"' + ",".join(PRODUCT_LINES) + '"', allow_blank=True,
+                        showErrorMessage=True, errorTitle="Dòng sản phẩm",
+                        error="Chọn 1 trong: " + ", ".join(PRODUCT_LINES))
+    ws.add_data_validation(dv)
+    dv.add("S2:S1000")
     for cell in ws[1]:
         cell.font = Font(bold=True)
     for cell in ws[2]:

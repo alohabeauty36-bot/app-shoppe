@@ -57,3 +57,23 @@ jobs:
           files: |
             AppShoppe-windows.zip
             AppShoppe-extension.zip
+
+  run-bat:
+    # Thử RUN.bat trên máy Windows mới: tự tải Python + thư viện vào .runtime rồi chạy được app.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: RUN.bat lần đầu (tự chuẩn bị môi trường)
+        shell: cmd
+        run: RUN.bat --setup-only
+
+      - name: App khởi động được bằng Python trong .runtime
+        shell: cmd
+        run: |
+          set APP_SHOPPE_DATA=%RUNNER_TEMP%\selftest
+          .runtime\venv\Scripts\python.exe run.py --selftest
+
+      - name: RUN.bat lần hai (không tải lại)
+        shell: cmd
+        run: RUN.bat --setup-only

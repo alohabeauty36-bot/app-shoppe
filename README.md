@@ -1,6 +1,19 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.5.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.5.1.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+
+## Chạy nhanh: bấm đúp RUN.bat
+
+Không cần cài Python hay bất cứ thứ gì:
+
+1. Trên GitHub bấm **Code → Download ZIP**, giải nén ra một thư mục (vd `D:\AppShoppe`).
+2. Bấm đúp **`RUN.bat`**.
+   - **Lần đầu** file tự tải Python 3.12 và các thư viện vào thư mục `.runtime` trong dự án (khoảng 150 MB, mất vài phút, cần mạng). Không cài gì vào Windows, không cần quyền admin.
+   - **Từ lần sau** bấm là app mở ngay. Khi cập nhật code mới mà `requirements.txt` thay đổi, `RUN.bat` tự cài thêm thư viện.
+3. Máy cần có Google Chrome hoặc Microsoft Edge (Windows 10/11 luôn có sẵn Edge).
+
+Nếu app không mở lên: chạy `RUN.bat --console` (hoặc kéo thả RUN.bat vào cửa sổ cmd rồi thêm ` --console`) để xem lỗi. Muốn cài lại từ đầu: xóa thư mục `.runtime` rồi bấm `RUN.bat`.
+Dữ liệu của bạn (profile, sản phẩm, lịch sử) nằm trong thư mục `data`, không bị ảnh hưởng khi xóa `.runtime`.
 
 ## Tính năng bản 1
 

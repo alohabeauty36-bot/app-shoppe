@@ -212,3 +212,43 @@ def test_db_steps(tmp_path):
     assert db.clear_finished_jobs() == ["/x/a.png"]
     assert db.list_steps(j) == []
     db.close()
+
+
+@pytest.mark.parametrize("text, out", [("12", "12 tháng"), ("12 thang", "12 tháng"), ("6 tháng", "6 tháng"),
+                                       ("1 năm", "12 tháng"), ("2 nam", "24 tháng"), ("", ""),
+                                       ("Xem trên bao bì", "Xem trên bao bì")])
+def test_normalize_shelf_life(text, out):
+    assert prod.normalize_shelf_life(text) == out
+
+
+def test_excel_detail_attributes_and_db(tmp_path):
+    from openpyxl import Workbook
+
+    from app_shoppe.db import Database
+
+    path = tmp_path / "sp.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Tên sản phẩm", "Mô tả", "Thành phần", "Quy cách", "Thư mục ảnh", "Trọng lượng", "Kích thước",
+               "Xuất xứ", "Hạn sử dụng", "Thương hiệu", "Tên tổ chức chịu trách nhiệm sản xuất",
+               "Địa chỉ tổ chức chịu trách nhiệm sản xuất"])
+    ws.append(["Trà A hộp 30 gói", "Mô tả", "", "", "", "100 g", "", "Việt Nam", 12, "Trà Mộc Tâm",
+               "Công ty Mộc Tâm", "Số 1 đường A"])
+    wb.save(path)
+    p = prod.read_excel(path).products[0]
+    assert (p.brand, p.origin, p.shelf_life, p.maker_name, p.maker_address) == \
+        ("Trà Mộc Tâm", "Việt Nam", "12", "Công ty Mộc Tâm", "Số 1 đường A")
+    assert p.shopee_attributes()["Hạn sử dụng"] == "12 tháng"
+    assert prod.Product(origin="VN").shopee_attributes("Trà Mộc Tâm")["Thương hiệu"] == "Trà Mộc Tâm"
+
+    db = Database(tmp_path / "app.db")
+    saved = db.get_product(db.add_product(p).id)
+    assert saved.maker_address == "Số 1 đường A" and saved.brand == "Trà Mộc Tâm"
+
+
+def test_template_has_detail_columns(tmp_path):
+    path = tmp_path / "mau.xlsx"
+    prod.write_template(path)
+    p = prod.read_excel(path).products[0]
+    assert p.brand == "Trà Mộc Tâm" and p.origin == "Việt Nam" and p.shelf_life == "12 tháng"
+    assert p.maker_name and p.maker_address

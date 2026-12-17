@@ -25,7 +25,7 @@ import logging
 import re
 import unicodedata
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -105,16 +105,24 @@ DEFAULT_CONFIG: dict = {
     "category": {"label": "Ngành hàng", "selector": _fid("category"), "text": ""},
     # Khối thuộc tính (Thương hiệu, Xuất xứ, Hạn sử dụng...): app liệt kê ô bắt buộc để bạn điền.
     "attributes_selector": _fid("brandAndAttributes"),
-    # Ô Thương hiệu là ô chọn (học từ trang thật 12/2026): có nút gợi ý dưới ô, hoặc mở danh sách,
-    # gõ tìm (tối thiểu 2 ký tự) rồi bấm đúng tên. Danh sách hiện ở cuối trang (không nằm trong ô).
-    "brand": {
-        "item_selector": _fid("brandAndAttributes", ".product-brand-item"),
+    # Các ô Thông tin chi tiết (học từ trang thật 12/2026). Ô chọn: có nút gợi ý dưới ô, hoặc mở
+    # danh sách, gõ tìm, bấm đúng tên; chưa có thì "+ Thêm thuộc tính mới", gõ, bấm ✓. Danh sách hiện
+    # ở cuối trang (không nằm trong ô). KHÔNG bấm Esc để đóng: Shopee sẽ chọn luôn dòng đang sáng.
+    "attribute": {
+        "item_selector": _fid("brandAndAttributes", ".attribute-select-item"),
+        "title_selector": ".item-title-text",
+        "counter_selector": ".item-title",
+        "selector": ".eds-selector",
         "value_selector": ".eds-selector__inner",
-        "open_selector": ".eds-selector",
-        "suggest_selector": _fid("brandAndAttributes", ".brand-rcmd-box__item"),
-        "search_selector": ".eds-select-popover-content input",
-        "option_selector": ".eds-select-popover-content .eds-option",
-        "search_wait_sec": 8,
+        "chip_selector": ".attribute-item-rcmd-box__item, .brand-rcmd-box__item",
+        "popper_selector": ".eds-select-popover-content:visible",
+        "search_selector": ".eds-select__filter input",
+        "option_selector": ".eds-option",
+        "add_selector": ".eds-option-add__text",
+        "add_input_selector": ".eds-option-add__input input",
+        "add_confirm_selector": ".eds-option-add__add-confirm-icon",
+        "appear_wait_sec": 10,
+        "search_wait_sec": 6,
     },
     "save_buttons": {
         "show": ["Lưu & Hiển thị", "Lưu và Hiển thị", "Lưu và hiển thị"],
@@ -168,6 +176,8 @@ class PostPayload:
     sku: str = ""
     # Có kế hoạch ảnh thì app tự cắt 1:1, gắn khung, nén ≤2MB rồi mới tải lên (đủ 9 ảnh).
     image_plan: object = None
+    # Thông tin chi tiết: tên ô trên Shopee -> giá trị (Thương hiệu, Xuất xứ, Hạn sử dụng...)
+    attributes: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -319,6 +329,12 @@ def _norm_text(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip()
 
 
+def _unaccent(s: str) -> str:
+    """Bỏ dấu tiếng Việt để so sánh khi gõ thiếu dấu (Viet Nam = Việt Nam)."""
+    t = unicodedata.normalize("NFD", _fold(s)).replace("đ", "d")
+    return "".join(c for c in t if unicodedata.category(c) != "Mn")
+
+
 def _fold(s: str) -> str:
     """So tên không phân biệt hoa/thường, khoảng trắng, kiểu gõ dấu tiếng Việt."""
     return _norm_text(unicodedata.normalize("NFC", s or "")).casefold()
@@ -358,6 +374,15 @@ HINT_STEP2 = ("Đã bấm \"Tiếp theo\" nhưng Shopee chưa chuyển sang bư�
               "bấm Tiếp theo lại - app vẫn đang chờ.")
 HINT_BRAND = ("Không chọn được Thương hiệu. Thương hiệu phải có sẵn trong danh sách của Shopee (đã đăng ký). "
               "Kiểm tra tên trong cửa sổ Đăng sản phẩm (ô Thương hiệu) cho đúng từng chữ, hoặc tự chọn trong tab.")
+HINT_ATTR = ("Không chọn/thêm được \"{label}\". Mở phần Thông tin chi tiết trong tab, chọn hoặc bấm "
+             "\"+ Thêm thuộc tính mới\" để nhập rồi bấm ✓. Kiểm tra lại giá trị trong phần Sửa sản phẩm của app.")
+ATTRIBUTE_STEPS = (
+    ("brand", "Thương hiệu"),
+    ("origin", "Xuất xứ"),
+    ("shelf_life", "Hạn sử dụng"),
+    ("maker_name", "Tên tổ chức chịu trách nhiệm sản xuất"),
+    ("maker_address", "Địa chỉ tổ chức chịu trách nhiệm sản xuất"),
+)
 HINT_ATTRS = ("Ngành hàng này có thuộc tính bắt buộc. Điền các ô có dấu * trong phần Thông tin chi tiết "
               "(chọn từ danh sách của Shopee) trước khi bấm Lưu.")
 
@@ -627,83 +652,160 @@ class FieldFiller:
         text = await self._box_text(spec.get("selector", "")) or ""
         return text if ">" in text else ""
 
-    async def brand_value(self) -> str | None:
-        """Thương hiệu đang chọn: None = không có ô, "" = chưa chọn."""
-        spec = self.cfg.get("brand") or {}
-        loc = self.page.locator(f"{spec.get('item_selector', '')} {spec.get('value_selector', '')}")
-        try:
-            if await loc.count() == 0:
-                return None
-            el = loc.first
-            if "placeholder" in ((await el.get_attribute("class")) or ""):
-                return ""
-            return _norm_text(await el.inner_text())
-        except Exception:  # noqa: BLE001
+    # ---------------------------------------------------------- Thông tin chi tiết
+    async def _attr_item(self, label: str):
+        spec = self.cfg["attribute"]
+        title = self.page.locator(spec["title_selector"],
+                                  has_text=re.compile(r"^\s*" + re.escape(label) + r"\s*$", re.IGNORECASE))
+        return self.page.locator(spec["item_selector"]).filter(has=title)
+
+    async def _attr_values(self, item) -> list[str] | None:
+        """Giá trị đang chọn của ô; None = ô không phải ô chọn (ô gõ chữ)."""
+        spec = self.cfg["attribute"]
+        sel = item.locator(spec["selector"])
+        if await sel.count() == 0:
             return None
+        sel = sel.first
+        if "multiple" in ((await sel.get_attribute("class")) or ""):
+            text = await sel.inner_text()
+            return [t.strip() for t in re.split(r"[\n\r]+", text)
+                    if t.strip() and not re.match(r"^(Vui lòng chọn|\+\d+)$", t.strip())]
+        inner = sel.locator(spec["value_selector"])
+        if await inner.count() == 0:
+            return []
+        inner = inner.first
+        if "placeholder" in ((await inner.get_attribute("class")) or ""):
+            return []
+        text = _norm_text(await inner.inner_text())
+        return [text] if text else []
 
-    async def _click_exact(self, selector: str, want: str) -> bool:
-        loc = self.page.locator(selector)
-        for i in range(await loc.count()):
-            el = loc.nth(i)
-            try:
-                if await el.is_visible() and _fold(await el.inner_text()) == want:
-                    await el.click()
-                    return True
-            except Exception:  # noqa: BLE001
-                continue
-        return False
+    async def _attr_counter(self, item) -> int | None:
+        loc = item.locator(self.cfg["attribute"]["counter_selector"])
+        if await loc.count() == 0:
+            return None
+        m = re.search(r"(\d+)\s*/\s*\d+", await loc.first.inner_text())
+        return int(m.group(1)) if m else None
 
-    async def _brand_is(self, want: str, wait: float = 3.0) -> bool:
+    async def _attr_has(self, item, want: str, before: int | None, wait: float = 3.0) -> bool:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + wait
         while True:
-            if _fold(await self.brand_value() or "") == want:
+            vals = await self._attr_values(item) or []
+            if any(_fold(v) == want or _unaccent(v) == _unaccent(want) for v in vals):
+                return True
+            counter = await self._attr_counter(item)
+            if before is not None and counter is not None and counter > before:
                 return True
             if loop.time() > deadline:
                 return False
             await asyncio.sleep(0.3)
 
-    async def select_brand(self, brand: str) -> tuple[str, str]:
-        """Chọn Thương hiệu. Trả về (ok | missing, mô tả)."""
-        spec = self.cfg.get("brand") or {}
-        want = _fold(brand)
+    @staticmethod
+    async def _click_exact_in(loc, want: str) -> bool:
+        """Bấm phần tử có chữ đúng bằng want (không phân biệt hoa/thường; lần 2 bỏ qua dấu)."""
+        try:
+            n = await loc.count()
+        except Exception:  # noqa: BLE001
+            return False
+        for same in (lambda t: _fold(t) == want, lambda t: _unaccent(t) == _unaccent(want)):
+            for i in range(n):
+                el = loc.nth(i)
+                try:
+                    if await el.is_visible() and same(await el.inner_text()):
+                        await el.click()
+                        return True
+                except Exception:  # noqa: BLE001
+                    continue
+        return False
+
+    async def _close_popper(self, item) -> None:
+        spec = self.cfg["attribute"]
+        if await self.page.locator(spec["popper_selector"]).count() == 0:
+            return
+        try:  # bấm ra ngoài (vào tên ô) để đóng; không dùng Esc
+            await item.locator(spec["title_selector"]).first.click()
+        except Exception:  # noqa: BLE001
+            pass
+        await asyncio.sleep(0.4)
+
+    async def select_attribute(self, label: str, value: str, allow_add: bool = True) -> tuple[str, str]:
+        """Chọn/điền một ô Thông tin chi tiết. Trả về (ok | absent | missing, mô tả)."""
+        spec = self.cfg["attribute"]
+        want = _fold(value)
         loop = asyncio.get_running_loop()
         appear = loop.time() + float(spec.get("appear_wait_sec", 10))
-        current = await self.brand_value()
-        while current is None and loop.time() < appear:  # khối thuộc tính hiện sau ngành hàng
+        items = await self._attr_item(label)
+        while await items.count() == 0:  # khối thuộc tính hiện sau khi có ngành hàng
+            if loop.time() > appear:
+                return "absent", f"Ngành hàng này không có ô \"{label}\""
             await asyncio.sleep(0.5)
-            current = await self.brand_value()
-        if current is None:
-            return "missing", "Không thấy ô Thương hiệu trên trang"
-        if _fold(current) == want:
-            return "ok", f"Đã có sẵn \"{current}\""
+        item = items.first
+        vals = await self._attr_values(item)
+        if vals is None:  # ô gõ chữ
+            box = item.locator("input:visible, textarea:visible")
+            if await box.count() == 0:
+                return "missing", f"Không điền được ô \"{label}\""
+            ok, actual = await self.set_value(box.first, value)
+            return ("ok", f"Đã điền \"{actual}\"") if ok else ("missing", f"Ô \"{label}\" không nhận giá trị")
+        if any(_fold(v) == want for v in vals):
+            return "ok", f"Đã có sẵn \"{value}\""
+        before = await self._attr_counter(item)
         # 1) Nút gợi ý của Shopee ngay dưới ô.
-        if await self._click_exact(spec.get("suggest_selector", ""), want) and await self._brand_is(want):
-            return "ok", f"Đã chọn \"{brand}\" (nút gợi ý của Shopee)"
+        if await self._click_exact_in(item.locator(spec["chip_selector"]), want) \
+                and await self._attr_has(item, want, before):
+            return "ok", f"Đã chọn \"{value}\" (nút gợi ý của Shopee)"
         # 2) Mở danh sách, gõ tìm, bấm đúng tên.
-        item = self.page.locator(spec.get("item_selector", "")).first
         await item.scroll_into_view_if_needed()
-        await item.locator(spec.get("open_selector", "")).first.click()
-        deadline = loop.time() + float(spec.get("search_wait_sec", 8))
-        typed = False
+        await item.locator(spec["selector"]).first.click()
+        popper = self.page.locator(spec["popper_selector"]).last
+        typed_at = None
+        deadline = loop.time() + float(spec.get("search_wait_sec", 6))
         while loop.time() < deadline:
-            if not typed:
-                search = self.page.locator(spec.get("search_selector", ""))
-                for i in range(await search.count()):
-                    if await search.nth(i).is_visible():
-                        await search.nth(i).fill(brand)
-                        typed = True
-                        break
-            if await self._click_exact(spec.get("option_selector", ""), want):
-                if await self._brand_is(want):
-                    return "ok", f"Đã chọn \"{brand}\" trong danh sách Thương hiệu"
+            if typed_at is None:
+                search = popper.locator(spec["search_selector"])
+                if await search.count() and await search.first.is_visible():
+                    await search.first.fill(value)
+                    typed_at = loop.time()
+            if await self._click_exact_in(popper.locator(spec["option_selector"]), want):
+                if await self._attr_has(item, want, before):
+                    await self._close_popper(item)
+                    return "ok", f"Đã chọn \"{value}\" trong danh sách"
                 break
+            if allow_add and typed_at is not None and loop.time() - typed_at > 2.5:
+                break  # không có trong danh sách -> thêm giá trị mới
             await asyncio.sleep(0.5)
-        await self.page.keyboard.press("Escape")
-        got = await self.brand_value()
-        where = "sau khi gõ tìm" if typed else "(không thấy ô tìm)"
-        return "missing", (f"Không thấy \"{brand}\" trong danh sách Thương hiệu của Shopee {where}"
-                           + (f", ô đang là \"{got}\"" if got else ""))
+        # 3) "+ Thêm thuộc tính mới": gõ giá trị rồi bấm ✓.
+        if allow_add:
+            add = popper.locator(spec["add_selector"])
+            if await add.count() and await add.first.is_visible():
+                await add.first.click()
+                box = popper.locator(spec["add_input_selector"])
+                for _ in range(10):
+                    if await box.count() and await box.first.is_visible():
+                        break
+                    await asyncio.sleep(0.3)
+                if await box.count():
+                    await box.first.fill(value[:80])
+                    confirm = popper.locator(spec["add_confirm_selector"]).first
+                    for _ in range(10):
+                        if await self.is_clickable(confirm):
+                            break
+                        await asyncio.sleep(0.3)
+                    await confirm.click()
+                    if await self._attr_has(item, want, before) or (
+                            await self._click_exact_in(popper.locator(spec["option_selector"]), want)
+                            and await self._attr_has(item, want, before)):
+                        await self._close_popper(item)
+                        return "ok", f"Đã thêm giá trị mới \"{value}\""
+        await self._close_popper(item)
+        got = ", ".join(await self._attr_values(item) or [])
+        where = "danh sách Thương hiệu của Shopee" if not allow_add else "danh sách của Shopee và không thêm được"
+        return "missing", (f"Không thấy \"{value}\" trong {where}" + (f", ô đang là \"{got}\"" if got else ""))
+
+    async def select_brand(self, brand: str) -> tuple[str, str]:
+        """Thương hiệu chỉ chọn được tên có sẵn trong danh sách của Shopee (đã đăng ký)."""
+        status, msg = await self.select_attribute("Thương hiệu", brand, allow_add=False)
+        return ("missing" if status == "absent" else status), msg
 
     async def required_attributes(self) -> list[dict] | None:
         sel = self.cfg.get("attributes_selector") or ""
@@ -1089,16 +1191,30 @@ class ShopeePoster:
             else:
                 self.step(job, "category", STEP_WAIT, "Nhớ chọn đúng Ngành hàng trước khi Lưu", HINT_CATEGORY)
 
-        if opts.brand:
-            self.step(job, "brand", STEP_RUNNING, f"Đang chọn \"{opts.brand}\"")
-            status, msg = await filler.select_brand(opts.brand)
+        # Thông tin chi tiết: Thương hiệu, Xuất xứ, Hạn sử dụng, tổ chức chịu trách nhiệm sản xuất.
+        detail = dict(p.attributes or {})
+        if not detail.get("Thương hiệu"):
+            detail["Thương hiệu"] = opts.brand
+        for key, label in ATTRIBUTE_STEPS:
+            value = (detail.get(label) or "").strip()
+            if not value:
+                note = ("Chưa nhập Thương hiệu (trong sản phẩm và ô Thương hiệu chung) - bạn tự chọn"
+                        if key == "brand" else "Chưa nhập trong sản phẩm - bạn tự chọn trên Shopee nếu cần")
+                self.step(job, key, STEP_SKIP, note)
+                continue
+            self.step(job, key, STEP_RUNNING, f"Đang chọn \"{value}\"")
+            if key == "brand":
+                status, msg = await filler.select_brand(value)
+            else:
+                status, msg = await filler.select_attribute(label, value)
             if status == "ok":
-                self.step(job, "brand", STEP_OK, msg)
+                self.step(job, key, STEP_OK, msg)
+            elif status == "absent":
+                self.step(job, key, STEP_SKIP, msg)
             else:
                 problems += 1
-                self.step(job, "brand", STEP_WARN, msg, HINT_BRAND, await self.screenshot(page, job, "brand"))
-        else:
-            self.step(job, "brand", STEP_SKIP, "Chưa đặt Thương hiệu trong cửa sổ Đăng sản phẩm - bạn tự chọn")
+                self.step(job, key, STEP_WARN, msg, HINT_BRAND if key == "brand" else HINT_ATTR.format(label=label),
+                          await self.screenshot(page, job, key))
 
         attrs = await filler.required_attributes()
         attrs_missing = bool(attrs and any(a.get("empty") for a in attrs))

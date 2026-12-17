@@ -26,18 +26,8 @@
 
 <div id="step2" class="hidden">
   <div data-product-edit-field-unique-id="category" class="product-category-box"><span id="cat"></span></div>
-  <div data-product-edit-field-unique-id="brandAndAttributes">
-    <!-- Ô Thương hiệu giống trang thật: ô chọn + nút gợi ý; danh sách mở ra ở cuối trang. -->
-    <div class="attribute-select-item"><div class="edit-row"><div class="edit-label edit-title">* Thương hiệu</div>
-      <div class="product-edit-form-item product-brand-item"><div class="eds-select">
-        <div class="eds-selector single-selector" tabindex="0" id="brandSel">
-          <div class="eds-selector__inner placeholder line-clamp--1" id="brandVal">Vui lòng chọn</div></div></div></div>
-      <div class="brand-rcmd-box" id="brandChips"><div class="brand-rcmd-box__tags">
-        <span class="brand-rcmd-box__item">Mộc Tâm An</span><span class="brand-rcmd-box__item">Trà Mộc Tâm</span>
-      </div></div></div></div>
-    <div class="edit-row"><div class="edit-label edit-title">* Xuất xứ</div><div>Vui lòng chọn</div></div>
-    <div class="edit-row"><div class="edit-label edit-title">Thành phần</div><div>Vui lòng chọn</div></div>
-  </div>
+  <!-- Thông tin chi tiết giống trang thật: mỗi ô là .attribute-select-item; danh sách mở ra ở cuối trang. -->
+  <div data-product-edit-field-unique-id="brandAndAttributes" id="attrBox"></div>
   <div class="edit-row"><div class="edit-label">* Mô tả sản phẩm</div>
     <div data-product-edit-field-unique-id="description"><div class="ql-editor ql-blank" contenteditable="true"></div></div></div>
   <div class="edit-row"><div class="edit-label">* Giá</div>
@@ -58,18 +48,11 @@
   <button type="button" id="save">Lưu &amp; Hiển thị</button>
 </div>
 
-<div class="eds-popper-container"><div class="eds-popper eds-select-popover-content hidden" id="brandPop">
-  <ul class="eds-dropdown-menu"><div class="eds-input eds-select__filter"><input class="eds-input__input"
-    placeholder="Vui lòng nhập tối thiểu 2 ký tự." id="brandSearch"></div>
-  <div class="eds-select__options" id="brandOpts"></div></ul></div></div>
+<div class="eds-popper-container" id="poppers"></div>
 <script>
   const params = new URLSearchParams(location.search);
   const UPLOAD_MS = Number(params.get('upload_ms') || 1500);
   window.noAutoCover = params.has('no_auto_cover');
-  if (params.has('no_required_attrs')) {
-    document.querySelectorAll('[data-product-edit-field-unique-id="brandAndAttributes"] .edit-label')
-      .forEach(l => { l.textContent = l.textContent.replace(/^\*\s*/, ''); });
-  }
   let uploading = 0, images = 0;
   const $ = id => document.getElementById(id);
   const refresh = () => {
@@ -94,27 +77,86 @@
     $('cat').textContent = $('name').value ? 'Thực phẩm và đồ uống > Đồ uống > Trà thảo mộc' : '';
     refresh();
   });
-  const BRANDS = ['No brand', 'Mộc Tâm An', 'Trà Mộc Tâm', 'A TUẤN KHANG', 'ABI', 'ADC Rice'];
-  if (params.has('no_brand_chips')) $('brandChips').remove();
-  const pickBrand = b => {
-    $('brandVal').textContent = b; $('brandVal').classList.remove('placeholder'); $('brandPop').classList.add('hidden');
-  };
-  const renderBrands = () => {
-    const q = $('brandSearch').value.trim().toLowerCase();
-    $('brandOpts').innerHTML = '';
-    BRANDS.filter(b => q.length < 2 || b.toLowerCase().includes(q)).forEach(b => {
-      const o = document.createElement('div'); o.className = 'eds-option'; o.textContent = b;
-      o.addEventListener('click', () => pickBrand(b)); $('brandOpts').appendChild(o);
-    });
-  };
-  $('brandSel').addEventListener('click', () => { $('brandPop').classList.toggle('hidden'); renderBrands(); });
-  $('brandSearch').addEventListener('input', () => setTimeout(renderBrands, 300));
-  document.querySelectorAll('.brand-rcmd-box__item').forEach(c => c.addEventListener('click', () => pickBrand(c.textContent)));
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('brandPop').classList.add('hidden'); });
+  // ---- Ô chọn kiểu Shopee (eds-select): đơn / nhiều (0/5), nút gợi ý, tìm, "+ Thêm thuộc tính mới".
+  const ATTRS = [
+    {label: 'Thương hiệu', req: true, brand: true, chips: ['Mộc Tâm An', 'Trà Mộc Tâm'],
+     options: ['No brand', 'Mộc Tâm An', 'Trà Mộc Tâm', 'A TUẤN KHANG', 'ABI', 'ADC Rice']},
+    {label: 'Xuất xứ', req: true, chips: ['Việt Nam'], options: ['Việt Nam', 'Nhật Bản', 'Úc', 'Trung Quốc']},
+    {label: 'Tên tổ chức chịu trách nhiệm sản xuất', multi: true, options: [], add: true},
+    {label: 'Địa chỉ tổ chức chịu trách nhiệm sản xuất', multi: true, options: [], add: true},
+    {label: 'Thành phần', text: true},
+    {label: 'Hạn sử dụng', req: true, chips: ['12 tháng'], add: true,
+     options: ['12 tháng', '1 tháng', '2 tháng', '3 tháng', '6 tháng', '24 tháng']},
+  ];
+  if (params.has('no_brand_chips')) ATTRS[0].chips = [];
+  ATTRS.forEach(a => { if (!a.brand && !a.text) a.add = true; });
+  window.attrValues = {};
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  ATTRS.forEach((a, idx) => {
+    const item = el('div', 'attribute-select-item');
+    const row = el('div', 'edit-row'); item.appendChild(row);
+    const lab = el('div', 'edit-label edit-title'); const title = el('div', 'item-title');
+    if (a.req && !params.has('no_required_attrs')) { const m = el('div', 'mandatory'); m.appendChild(el('span', 'mandatory-icon', '*')); title.appendChild(m); }
+    title.appendChild(el('span', 'item-title-text', a.label));
+    const counter = a.multi ? el('span', 'counter', ' 0/5') : null; if (counter) title.appendChild(counter);
+    lab.appendChild(title); row.appendChild(lab);
+    window.attrValues[a.label] = [];
+    if (a.text) { const i = el('input'); i.placeholder = 'Vui lòng điền vào'; i.className = 'eds-input__input'; row.appendChild(i);
+      i.addEventListener('input', () => { window.attrValues[a.label] = i.value ? [i.value] : []; }); $('attrBox').appendChild(item); return; }
+    const wrap = el('div', a.brand ? 'product-edit-form-item product-brand-item' : 'product-edit-form-item');
+    const sel = el('div', 'eds-selector ' + (a.multi ? 'multiple-scroll-selector' : 'single-selector')); sel.tabIndex = 0;
+    const inner = el('div', 'eds-selector__inner placeholder line-clamp--1', 'Vui lòng chọn');
+    sel.appendChild(inner); wrap.appendChild(sel); row.appendChild(wrap);
+    const render = () => {
+      const v = window.attrValues[a.label];
+      if (a.multi) { sel.innerHTML = ''; if (!v.length) sel.appendChild(el('div', 'eds-selector__inner placeholder', 'Vui lòng chọn'));
+        v.forEach(x => sel.appendChild(el('span', 'eds-tag', x))); counter.textContent = ` ${v.length}/5`; }
+      else { inner.textContent = v[0] || 'Vui lòng chọn'; inner.classList.toggle('placeholder', !v.length); }
+    };
+    const pick = x => { const v = window.attrValues[a.label];
+      if (a.multi) { if (!v.includes(x) && v.length < 5) v.push(x); } else { v.splice(0, v.length, x); pop.classList.add('hidden'); }
+      render(); };
+    if (a.chips && a.chips.length) {
+      const box = el('div', a.brand ? 'brand-rcmd-box' : 'attribute-item-rcmd-box'); const tags = el('div', (a.brand ? 'brand' : 'attribute-item') + '-rcmd-box__tags');
+      a.chips.forEach(c => { const t = el('span', (a.brand ? 'brand' : 'attribute-item') + '-rcmd-box__item', c); t.addEventListener('click', () => pick(c)); tags.appendChild(t); });
+      box.appendChild(tags); row.appendChild(box);
+    }
+    // danh sách (popper) gắn ở cuối trang
+    const pop = el('div', 'eds-popper eds-select-popover-content hidden'); const menu = el('ul', 'eds-dropdown-menu');
+    const filt = el('div', 'eds-input eds-select__filter'); const search = el('input', 'eds-input__input');
+    search.placeholder = a.brand ? 'Vui lòng nhập tối thiểu 2 ký tự.' : 'Vui lòng nhập tối thiểu 1 ký tự.'; filt.appendChild(search);
+    const opts = el('div', 'eds-select__options'); menu.appendChild(filt); menu.appendChild(opts);
+    const renderOpts = () => { const q = search.value.trim().toLowerCase(); opts.innerHTML = '';
+      const list = a.options.filter(o => q.length < (a.brand ? 2 : 1) || o.toLowerCase().includes(q));
+      if (!list.length && !a.options.length) opts.appendChild(el('div', 'empty', 'Đang cập nhật'));
+      list.forEach(o => { const d = el('div', 'eds-option', o); d.addEventListener('click', () => pick(o)); opts.appendChild(d); }); };
+    if (a.add) {
+      const add = el('div', 'eds-option-add'); const txt = el('div', 'eds-option-add__text'); txt.appendChild(el('span', 'label', 'Thêm thuộc tính mới'));
+      add.appendChild(txt); menu.appendChild(add);
+      txt.addEventListener('click', () => {
+        add.innerHTML = ''; const box = el('div', 'eds-option-add__input'); const inp = el('input', 'eds-input__input'); inp.placeholder = 'Nhập vào'; inp.maxLength = 80;
+        const ok = el('button', 'eds-button eds-option-add__add-confirm-icon icon eds-button--disabled', '✓'); ok.disabled = true;
+        const no = el('button', 'eds-button eds-option-add__add-close-icon icon', '✗');
+        inp.addEventListener('input', () => { ok.disabled = !inp.value.trim(); ok.classList.toggle('eds-button--disabled', ok.disabled); });
+        ok.addEventListener('click', () => { const v = inp.value.trim(); a.options.unshift(v); pick(v); renderOpts(); add.innerHTML = ''; add.appendChild(txt); });
+        box.appendChild(inp); box.appendChild(ok); box.appendChild(no); add.appendChild(box);
+      });
+    }
+    pop.appendChild(menu); $('poppers').appendChild(pop);
+    search.addEventListener('input', () => setTimeout(renderOpts, 200));
+    sel.addEventListener('click', () => { document.querySelectorAll('.eds-select-popover-content').forEach(p => { if (p !== pop) p.classList.add('hidden'); });
+      pop.classList.toggle('hidden'); renderOpts(); });
+    // Giống Shopee: Esc chọn luôn dòng đầu đang sáng (app không được dùng Esc).
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && !pop.classList.contains('hidden')) {
+      const first = opts.querySelector('.eds-option'); if (first) pick(first.textContent); pop.classList.add('hidden'); } });
+    document.addEventListener('mousedown', e => { if (!pop.contains(e.target) && !sel.contains(e.target)) pop.classList.add('hidden'); });
+    $('attrBox').appendChild(item);
+  });
   $('next').addEventListener('click', () => { $('step1').classList.add('hidden'); $('step2').classList.remove('hidden'); });
   $('save').addEventListener('click', () => {
     window.savedData = {
-      brand: $('brandVal').classList.contains('placeholder') ? '' : $('brandVal').textContent,
+      brand: window.attrValues['Thương hiệu'][0] || '',
+      attrs: JSON.parse(JSON.stringify(window.attrValues)),
       name: $('name').value,
       description: document.querySelector('.ql-editor').innerText,
       price: document.querySelector('[data-product-edit-field-unique-id="price"] input').value,

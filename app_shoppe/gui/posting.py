@@ -51,6 +51,7 @@ def build_payload(job_id: int, product: Product, default_price: int | None,
         weight_g=product.weight_grams,
         dims=product.dimensions_cm,
         sku=product.sku.strip(),
+        attributes=product.shopee_attributes(),
     )
 
 

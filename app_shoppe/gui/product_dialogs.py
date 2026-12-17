@@ -87,6 +87,20 @@ class ProductDialog(QDialog):
         self.stock = QLineEdit()
         self.sku = QLineEdit()
 
+        # Thông tin chi tiết trên Shopee: app tự chọn/điền đúng các ô này khi đăng.
+        self.brand = QLineEdit()
+        self.brand.setPlaceholderText("vd Trà Mộc Tâm - để trống = dùng thương hiệu chung khi đăng")
+        self.origin = QLineEdit()
+        self.origin.setPlaceholderText("vd Việt Nam")
+        self.shelf_life = QLineEdit()
+        self.shelf_life.setPlaceholderText("vd 12 tháng (gõ 12 cũng được)")
+        self.maker_name = QLineEdit()
+        self.maker_name.setPlaceholderText("vd Công ty TNHH ...")
+        self.maker_address = QLineEdit()
+        self.maker_address.setPlaceholderText("tối đa 80 ký tự")
+        for edit in (self.brand, self.origin, self.shelf_life, self.maker_name, self.maker_address):
+            edit.setMaxLength(80)
+
         form = QFormLayout()
         form.addRow("Tên sản phẩm *", name_row)
         form.addRow("Mô tả *", self.desc)
@@ -100,6 +114,15 @@ class ProductDialog(QDialog):
         form.addRow("Giá (đ)", self.price)
         form.addRow("Kho hàng", self.stock)
         form.addRow("SKU", self.sku)
+        detail = QLabel("<b>Thông tin chi tiết trên Shopee</b> (app tự chọn trong danh sách của Shopee, "
+                        "chưa có thì tự thêm giá trị mới)")
+        detail.setWordWrap(True)
+        form.addRow(detail)
+        form.addRow("Thương hiệu", self.brand)
+        form.addRow("Xuất xứ", self.origin)
+        form.addRow("Hạn sử dụng", self.shelf_life)
+        form.addRow("Tên tổ chức chịu trách nhiệm sản xuất", self.maker_name)
+        form.addRow("Địa chỉ tổ chức chịu trách nhiệm sản xuất", self.maker_address)
 
         buttons = _buttons(self)
         buttons.accepted.connect(self._save)
@@ -119,6 +142,11 @@ class ProductDialog(QDialog):
         self.price.setText("" if p.price is None else str(p.price))
         self.stock.setText("" if p.stock is None else str(p.stock))
         self.sku.setText(p.sku)
+        self.brand.setText(p.brand)
+        self.origin.setText(p.origin)
+        self.shelf_life.setText(p.shelf_life)
+        self.maker_name.setText(p.maker_name)
+        self.maker_address.setText(p.maker_address)
         self.name_count.setText(f"{len(p.name)}/{NAME_MAX}")
         self._update_image_count()
 
@@ -155,6 +183,11 @@ class ProductDialog(QDialog):
         p.price = parse_int(self.price.text())
         p.stock = parse_int(self.stock.text())
         p.sku = self.sku.text().strip()
+        p.brand = self.brand.text().strip()
+        p.origin = self.origin.text().strip()
+        p.shelf_life = self.shelf_life.text().strip()
+        p.maker_name = self.maker_name.text().strip()
+        p.maker_address = self.maker_address.text().strip()
         if not p.name:
             QMessageBox.warning(self, "Thiếu thông tin", "Hãy nhập tên sản phẩm.")
             return
@@ -227,7 +260,7 @@ class PostDialog(QDialog):
         self.default_stock = QLineEdit(db.get_setting("post_default_stock"))
         self.default_stock.setPlaceholderText("dùng khi Excel không có kho")
         self.brand = QLineEdit(db.get_setting("post_brand"))
-        self.brand.setPlaceholderText("để trống = bạn tự chọn trên Shopee")
+        self.brand.setPlaceholderText("dùng cho sản phẩm chưa nhập Thương hiệu; trống = bạn tự chọn")
         self.brand.setToolTip("App tìm đúng tên này trong danh sách Thương hiệu của Shopee và chọn. "
                               "Thương hiệu phải có sẵn trong danh sách (đã đăng ký với Shopee).")
         self.tabs_spin = QSpinBox()
@@ -249,7 +282,7 @@ class PostDialog(QDialog):
         form = QFormLayout()
         form.addRow("Giá mặc định (đ)", self.default_price)
         form.addRow("Kho mặc định", self.default_stock)
-        form.addRow("Thương hiệu", self.brand)
+        form.addRow("Thương hiệu chung", self.brand)
         form.addRow("Số tab cùng lúc mỗi shop", self.tabs_spin)
         form.addRow("", self.skip_saved)
         form.addRow("", save_row)

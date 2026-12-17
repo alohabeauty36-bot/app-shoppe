@@ -30,7 +30,7 @@ async def _launch(p):
 
 
 async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, plan=None, extra=None,
-                    brand: str = ""):
+                    brand: str = "", attributes: dict | None = None):
     from playwright.async_api import async_playwright
 
     html = FIXTURE.read_text(encoding="utf-8")
@@ -45,6 +45,7 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, pla
     payload = PostPayload(job_id=1, name="Trà thảo mộc hoa cúc hộp 30 gói x 3g",
                           description="Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
                           images=images, price=125000, stock=50, weight_g=120, dims=(10, 15, 5), sku="TRA-01")
+    payload.attributes = dict(attributes or {})
     if plan is not None:
         payload.images, payload.image_plan = [], plan
     reports, steps, history = [], {}, []
@@ -99,6 +100,7 @@ def test_two_step_form_manual_save(tmp_path):
     assert waits and "Thương hiệu" in waits[0] and "Xuất xứ" in waits[0] and "Thành phần" not in waits[0]
     assert any(k == "save" and s == STEP_WAIT and "thuộc tính" in d for k, s, d in history)
     assert steps["attributes"][0] == STEP_OK and steps["save"][0] == STEP_OK
+    saved.pop("attrs")
     assert saved == {"name": "Trà thảo mộc hoa cúc hộp 30 gói x 3g",
                      "description": "Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
                      "price": "125000", "stock": "50", "weight": "120", "w": "10", "l": "15", "h": "5",
@@ -188,3 +190,37 @@ def test_brand_not_in_list_warns(tmp_path):
     # Có cảnh báo -> app không tự bấm Lưu, người dùng tự bấm.
     assert not any(k == "save" and "Đã bấm Lưu" in d for k, s, d in history)
     assert saved["brand"] == ""
+
+
+def test_all_detail_attributes(tmp_path):
+    attributes = {
+        "Thương hiệu": "Trà Mộc Tâm",
+        "Xuất xứ": "Viet Nam",                       # gõ thiếu dấu vẫn chọn đúng "Việt Nam"
+        "Hạn sử dụng": "18 tháng",                   # không có trong danh sách -> thêm mới
+        "Tên tổ chức chịu trách nhiệm sản xuất": "Công ty TNHH Mộc Tâm",
+        "Địa chỉ tổ chức chịu trách nhiệm sản xuất": "Số 1 đường ABC, TP. Hồ Chí Minh",
+    }
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "", auto_save=True, user_saves=False, attributes=attributes))
+    for key in ("brand", "origin", "shelf_life", "maker_name", "maker_address"):
+        assert steps[key][0] == STEP_OK, (key, steps[key])
+    assert "gợi ý" in steps["origin"][1]
+    assert "thêm giá trị mới" in steps["shelf_life"][1]
+    assert steps["attributes"][0] == STEP_OK  # đủ ô bắt buộc -> app tự bấm Lưu
+    assert reports[-1][0] == JOB_SAVED
+    a = saved["attrs"]
+    assert a["Thương hiệu"] == ["Trà Mộc Tâm"] and a["Xuất xứ"] == ["Việt Nam"]
+    assert a["Hạn sử dụng"] == ["18 tháng"]
+    assert a["Tên tổ chức chịu trách nhiệm sản xuất"] == ["Công ty TNHH Mộc Tâm"]
+    assert a["Địa chỉ tổ chức chịu trách nhiệm sản xuất"] == ["Số 1 đường ABC, TP. Hồ Chí Minh"]
+
+
+def test_detail_attribute_from_list_and_brand_fallback(tmp_path):
+    # Sản phẩm không có thương hiệu riêng -> dùng thương hiệu chung; Hạn sử dụng có sẵn trong danh sách.
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_brand_chips=1", auto_save=False, user_saves=True, brand="Trà Mộc Tâm",
+                  attributes={"Hạn sử dụng": "24 tháng", "Xuất xứ": ""}))
+    assert steps["brand"][0] == STEP_OK and "danh sách" in steps["brand"][1]
+    assert steps["shelf_life"][0] == STEP_OK and "danh sách" in steps["shelf_life"][1], steps["shelf_life"]
+    assert steps["origin"][0] == STEP_SKIP
+    assert saved["attrs"]["Hạn sử dụng"] == ["24 tháng"] and saved["attrs"]["Xuất xứ"] == []

@@ -8,8 +8,9 @@ File Excel (.xlsx), dữ liệu bắt đầu từ dòng 2 nếu dòng 1 là tiê
   Cột 5  Thư mục ảnh sản phẩm (lấy ngẫu nhiên 8 ảnh, vd: D:\\Anh\\SP01)
   Cột 6  Trọng lượng 1 hộp (vd: 100 gam, 0,5 kg)
   Cột 7  Kích thước hộp rộng x dài x cao (vd: 10 x 15 x 5 cm)
-Cột thêm: Giá, Kho hàng, SKU, Thư mục ảnh đại diện - theo thứ tự cột 8, 9, 10, 11,
-hoặc đặt tiêu đề "Giá", "Kho", "SKU", "Thư mục ảnh đại diện" ở bất kỳ cột nào sau cột 7.
+Cột thêm: Giá, Kho hàng, SKU, Thư mục ảnh đại diện, Thương hiệu, Xuất xứ, Hạn sử dụng,
+Tên tổ chức chịu trách nhiệm sản xuất, Địa chỉ tổ chức chịu trách nhiệm sản xuất -
+theo thứ tự cột 8 đến 16, hoặc đặt đúng tiêu đề đó ở bất kỳ cột nào sau cột 7.
 Mỗi lượt đăng dùng 9 ảnh: 1 ảnh đại diện lấy ngẫu nhiên trong thư mục ảnh đại diện
 + 8 ảnh lấy ngẫu nhiên trong thư mục ảnh sản phẩm.
 """
@@ -27,6 +28,7 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 MAX_IMAGES = 9
 GALLERY_NEED = MAX_IMAGES - 1   # 8 ảnh ngoài ảnh đại diện
 NAME_MAX = 120
+ATTR_MAX = 80     # Shopee cho nhập tối đa 80 ký tự khi thêm giá trị thuộc tính mới
 NAME_MIN = 10
 DESC_MAX = 3000
 
@@ -45,6 +47,12 @@ class Product:
     stock: int | None = None
     sku: str = ""
     cover_folder: str = ""      # thư mục ảnh đại diện (1 ảnh ngẫu nhiên)
+    # Thông tin chi tiết trên Shopee (thuộc tính của ngành hàng)
+    brand: str = ""             # Thương hiệu, trống = dùng thương hiệu chung khi đăng
+    origin: str = ""            # Xuất xứ
+    shelf_life: str = ""        # Hạn sử dụng, vd 12 tháng
+    maker_name: str = ""        # Tên tổ chức chịu trách nhiệm sản xuất
+    maker_address: str = ""     # Địa chỉ tổ chức chịu trách nhiệm sản xuất
     source_row: int = 0
     created_at: str = ""
 
@@ -64,6 +72,28 @@ class Product:
 
     def full_description(self) -> str:
         return compose_description(self.description, self.ingredients, self.pack_spec)
+
+    def shopee_attributes(self, default_brand: str = "") -> dict[str, str]:
+        """Giá trị điền vào phần Thông tin chi tiết, theo đúng tên ô trên Shopee."""
+        return {
+            "Thương hiệu": (self.brand or default_brand).strip(),
+            "Xuất xứ": self.origin.strip(),
+            "Hạn sử dụng": normalize_shelf_life(self.shelf_life),
+            "Tên tổ chức chịu trách nhiệm sản xuất": self.maker_name.strip(),
+            "Địa chỉ tổ chức chịu trách nhiệm sản xuất": self.maker_address.strip(),
+        }
+
+
+def normalize_shelf_life(text: str) -> str:
+    """ "12" / "12 thang" -> "12 tháng"; "1 năm" -> "12 tháng" (giống lựa chọn của Shopee)."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    m = re.fullmatch(r"(\d+)\s*(th[aá]ng|thg|t)?\.?", t, re.IGNORECASE)
+    if m:
+        return f"{int(m.group(1))} tháng"
+    m = re.fullmatch(r"(\d+)\s*(n[aă]m)", t, re.IGNORECASE)
+    if m:
+        return f"{int(m.group(1)) * 12} tháng"
+    return t
 
 
 @dataclass
@@ -233,6 +263,9 @@ def validate(product: Product, default_price: int | None = None,
             need = GALLERY_NEED + (1 if same else 0)
             issues.append(Issue("error", f"Thư mục ảnh sản phẩm có {len(gallery)} ảnh, cần ít nhất {need} "
                                          f"để đăng đủ 9 ảnh"))
+    for label, value in product.shopee_attributes().items():
+        if len(value) > ATTR_MAX:
+            issues.append(Issue("warn", f"{label} dài {len(value)} ký tự, Shopee chỉ cho nhập tối đa {ATTR_MAX}"))
     empty = sorted({i.name for i in covers + gallery if i.stat().st_size == 0})
     if empty:
         issues.append(Issue("error", "Ảnh rỗng: " + ", ".join(empty[:5])))
@@ -262,7 +295,15 @@ _OPTIONAL_HEADERS = {
     "sku": ("sku", "mã sku", "ma sku", "mã sản phẩm", "ma san pham"),
     "cover": ("thư mục ảnh đại diện", "thu muc anh dai dien", "ảnh đại diện", "anh dai dien",
               "thư mục ảnh bìa", "ảnh bìa", "anh bia", "cover"),
+    "brand": ("thương hiệu", "thuong hieu", "brand"),
+    "origin": ("xuất xứ", "xuat xu", "nơi sản xuất", "noi san xuat"),
+    "shelf_life": ("hạn sử dụng", "han su dung", "hsd"),
+    "maker_name": ("tên tổ chức chịu trách nhiệm sản xuất", "ten to chuc chiu trach nhiem san xuat",
+                   "tổ chức chịu trách nhiệm sản xuất", "tên tổ chức sản xuất", "nhà sản xuất", "nha san xuat"),
+    "maker_address": ("địa chỉ tổ chức chịu trách nhiệm sản xuất", "dia chi to chuc chiu trach nhiem san xuat",
+                      "địa chỉ tổ chức sản xuất", "địa chỉ sản xuất", "địa chỉ nhà sản xuất", "dia chi san xuat"),
 }
+_TEXT_ATTRS = ("brand", "origin", "shelf_life", "maker_name", "maker_address")
 
 
 def _norm_header(v) -> str:
@@ -301,7 +342,8 @@ def read_excel(path: Path | str) -> ExcelResult:
         return result
 
     start = 0
-    optional_cols = {"price": 7, "stock": 8, "sku": 9, "cover": 10}  # chỉ số 0-based mặc định
+    optional_cols = {"price": 7, "stock": 8, "sku": 9, "cover": 10,  # chỉ số 0-based mặc định
+                     "brand": 11, "origin": 12, "shelf_life": 13, "maker_name": 14, "maker_address": 15}
     if _looks_like_header(rows[0]):
         start = 1
         found = {}
@@ -344,6 +386,9 @@ def read_excel(path: Path | str) -> ExcelResult:
         p.sku = _text(sku_cell.value) if sku_cell is not None else ""
         cover_cell = get(row, optional_cols.get("cover"))
         p.cover_folder = normalize_folder(_cell_value(cover_cell)) if cover_cell is not None else ""
+        for key in _TEXT_ATTRS:
+            cell = get(row, optional_cols.get(key))
+            setattr(p, key, _text(cell.value) if cell is not None else "")
         result.products.append(p)
     return result
 
@@ -357,7 +402,8 @@ def write_template(path: Path | str) -> None:
     ws.title = "San pham"
     headers = ["Tên sản phẩm", "Mô tả sản phẩm", "Thành phần", "Quy cách hộp",
                "Thư mục ảnh sản phẩm (8 ảnh)", "Trọng lượng 1 hộp", "Kích thước hộp (rộng x dài x cao)",
-               "Giá", "Kho hàng", "SKU", "Thư mục ảnh đại diện"]
+               "Giá", "Kho hàng", "SKU", "Thư mục ảnh đại diện", "Thương hiệu", "Xuất xứ", "Hạn sử dụng",
+               "Tên tổ chức chịu trách nhiệm sản xuất", "Địa chỉ tổ chức chịu trách nhiệm sản xuất"]
     ws.append(headers)
     ws.append([
         "Trà thảo mộc ABC hộp 30 gói x 3g",
@@ -369,10 +415,12 @@ def write_template(path: Path | str) -> None:
         "10 x 15 x 5",
         125000, 50, "TRA-ABC-30",
         r"D:\Anh san pham\Tra ABC\Anh dai dien",
+        "Trà Mộc Tâm", "Việt Nam", "12 tháng",
+        "Công ty ABC", "Số 1 đường ABC, Quận 1, TP. Hồ Chí Minh",
     ])
-    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38]
+    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38, 18, 14, 14, 34, 44]
     for i, w in enumerate(widths):
-        ws.column_dimensions[chr(ord("A") + i)].width = w
+        ws.column_dimensions[chr(ord("A") + i)].width = w  # tối đa 16 cột (A-P)
     for cell in ws[1]:
         cell.font = Font(bold=True)
     for cell in ws[2]:

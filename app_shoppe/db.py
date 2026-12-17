@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS products (
     stock         INTEGER,
     sku           TEXT NOT NULL DEFAULT '',
     cover_folder  TEXT NOT NULL DEFAULT '',
+    brand         TEXT NOT NULL DEFAULT '',
+    origin        TEXT NOT NULL DEFAULT '',
+    shelf_life    TEXT NOT NULL DEFAULT '',
+    maker_name    TEXT NOT NULL DEFAULT '',
+    maker_address TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS post_jobs (
@@ -119,7 +124,11 @@ STEP_DEFS = [
     ("next", "Bấm Tiếp theo (sang bước 2)"),
     ("description", "Điền mô tả"),
     ("category", "Ngành hàng (Shopee gợi ý / bạn chọn)"),
-    ("brand", "Chọn thương hiệu"),
+    ("brand", "Thương hiệu"),
+    ("origin", "Xuất xứ"),
+    ("shelf_life", "Hạn sử dụng"),
+    ("maker_name", "Tên tổ chức chịu trách nhiệm sản xuất"),
+    ("maker_address", "Địa chỉ tổ chức chịu trách nhiệm sản xuất"),
     ("attributes", "Thuộc tính bắt buộc (bạn điền)"),
     ("price", "Điền giá"),
     ("stock", "Điền kho hàng"),
@@ -179,6 +188,11 @@ class Database:
         """Thêm cột mới vào database tạo từ bản cũ."""
         for table, column, ddl in (
             ("products", "cover_folder", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "brand", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "origin", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "shelf_life", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "maker_name", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "maker_address", "TEXT NOT NULL DEFAULT ''"),
             ("profiles", "frame_path", "TEXT NOT NULL DEFAULT ''"),
         ):
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
@@ -303,7 +317,8 @@ class Database:
 
     # ---------------- sản phẩm ----------------
     _PRODUCT_COLS = ("name", "description", "ingredients", "pack_spec", "image_folder",
-                     "weight_text", "size_text", "price", "stock", "sku", "cover_folder")
+                     "weight_text", "size_text", "price", "stock", "sku", "cover_folder",
+                     "brand", "origin", "shelf_life", "maker_name", "maker_address")
 
     def _row_to_product(self, row: sqlite3.Row):
         from .products import Product

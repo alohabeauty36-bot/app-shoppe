@@ -62,6 +62,18 @@ CREATE TABLE IF NOT EXISTS post_jobs (
     updated_at    TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_post_jobs_pp ON post_jobs(product_id, profile_id);
+CREATE TABLE IF NOT EXISTS post_steps (
+    job_id      INTEGER NOT NULL,
+    key         TEXT NOT NULL,
+    seq         INTEGER NOT NULL,
+    title       TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    detail      TEXT NOT NULL DEFAULT '',
+    hint        TEXT NOT NULL DEFAULT '',
+    screenshot  TEXT NOT NULL DEFAULT '',
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (job_id, key)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -91,6 +103,31 @@ JOB_ERROR = "Lỗi"
 JOB_CLOSED = "Đã đóng tab"
 JOB_CANCELLED = "Đã hủy"
 JOB_ACTIVE = (JOB_WAITING, JOB_OPENING, JOB_FILLING, JOB_NEED_CATEGORY, JOB_FILLED)
+
+# Các bước của một lượt đăng (hiện trên màn hình Theo dõi đăng)
+STEP_DEFS = [
+    ("open", "Mở trang thêm sản phẩm"),
+    ("login", "Kiểm tra đăng nhập Shopee"),
+    ("form", "Tìm form thêm sản phẩm"),
+    ("images", "Tải ảnh sản phẩm"),
+    ("name", "Điền tên sản phẩm"),
+    ("description", "Điền mô tả"),
+    ("category", "Chọn ngành hàng (bạn làm)"),
+    ("price", "Điền giá"),
+    ("stock", "Điền kho hàng"),
+    ("weight", "Điền cân nặng"),
+    ("dimensions", "Điền kích thước"),
+    ("sku", "Điền SKU"),
+    ("save", "Lưu sản phẩm"),
+]
+STEP_PENDING = "Chưa làm"
+STEP_RUNNING = "Đang làm"
+STEP_OK = "Xong"
+STEP_WARN = "Cần kiểm tra"
+STEP_ERROR = "Lỗi"
+STEP_WAIT = "Chờ bạn"
+STEP_SKIP = "Bỏ qua"
+STEP_PROBLEMS = (STEP_WARN, STEP_ERROR)
 
 
 def now_text() -> str:
@@ -307,6 +344,44 @@ class Database:
                               (status, message, now_text(), job_id))
             self.conn.commit()
 
+    # ---------------- các bước của lượt đăng ----------------
+    def init_steps(self, job_id: int) -> None:
+        t = now_text()
+        with self._lock:
+            self.conn.executemany(
+                "INSERT OR IGNORE INTO post_steps (job_id, key, seq, title, status, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                [(job_id, key, i, title, STEP_PENDING, t) for i, (key, title) in enumerate(STEP_DEFS)],
+            )
+            self.conn.commit()
+
+    def set_step(self, job_id: int, key: str, status: str, detail: str = "", hint: str = "",
+                 screenshot: str = "") -> None:
+        titles = dict(STEP_DEFS)
+        seq = [k for k, _ in STEP_DEFS].index(key) if key in titles else 99
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO post_steps (job_id, key, seq, title, status, detail, hint, screenshot, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(job_id, key) DO UPDATE SET status=excluded.status, "
+                "detail=excluded.detail, hint=excluded.hint, "
+                "screenshot=CASE WHEN excluded.screenshot<>'' THEN excluded.screenshot ELSE post_steps.screenshot END, "
+                "updated_at=excluded.updated_at",
+                (job_id, key, seq, titles.get(key, key), status, detail, hint, screenshot, now_text()),
+            )
+            self.conn.commit()
+
+    def list_steps(self, job_id: int) -> list[sqlite3.Row]:
+        with self._lock:
+            return self.conn.execute("SELECT * FROM post_steps WHERE job_id=? ORDER BY seq", (job_id,)).fetchall()
+
+    def problem_counts(self) -> dict[int, int]:
+        """job_id -> số bước đang lỗi / cần kiểm tra."""
+        with self._lock:
+            rows = self.conn.execute(
+                f"SELECT job_id, COUNT(*) FROM post_steps WHERE status IN ({', '.join('?' * len(STEP_PROBLEMS))}) "
+                "GROUP BY job_id", STEP_PROBLEMS,
+            ).fetchall()
+        return {r[0]: r[1] for r in rows}
+
     def list_jobs(self, limit: int = 1000) -> list[sqlite3.Row]:
         with self._lock:
             return self.conn.execute("SELECT * FROM post_jobs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
@@ -327,19 +402,30 @@ class Database:
         """Khi mở lại app: lượt đăng dở dang lần trước không còn chạy nữa."""
         with self._lock:
             self.conn.execute(
+                f"UPDATE post_steps SET status=?, detail='App đã tắt' WHERE status IN (?, ?, ?) AND job_id IN "
+                f"(SELECT id FROM post_jobs WHERE status IN ({', '.join('?' * len(JOB_ACTIVE))}))",
+                (STEP_SKIP, STEP_RUNNING, STEP_WAIT, STEP_PENDING, *JOB_ACTIVE),
+            )
+            self.conn.execute(
                 f"UPDATE post_jobs SET status=?, message='App đã tắt khi đang đăng', updated_at=? "
                 f"WHERE status IN ({', '.join('?' * len(JOB_ACTIVE))})",
                 (JOB_CANCELLED, now_text(), *JOB_ACTIVE),
             )
             self.conn.commit()
 
-    def clear_finished_jobs(self) -> None:
+    def clear_finished_jobs(self) -> list[str]:
+        """Xóa lượt đã xong. Trả về đường dẫn ảnh chụp của các lượt đó để xóa file."""
+        marks = ", ".join("?" * len(JOB_ACTIVE))
         with self._lock:
+            shots = [r[0] for r in self.conn.execute(
+                f"SELECT screenshot FROM post_steps WHERE screenshot<>'' AND job_id IN "
+                f"(SELECT id FROM post_jobs WHERE status NOT IN ({marks}))", JOB_ACTIVE).fetchall()]
             self.conn.execute(
-                f"DELETE FROM post_jobs WHERE status NOT IN ({', '.join('?' * len(JOB_ACTIVE))})",
-                JOB_ACTIVE,
-            )
+                f"DELETE FROM post_steps WHERE job_id IN (SELECT id FROM post_jobs WHERE status NOT IN ({marks}))",
+                JOB_ACTIVE)
+            self.conn.execute(f"DELETE FROM post_jobs WHERE status NOT IN ({marks})", JOB_ACTIVE)
             self.conn.commit()
+        return shots
 
     # ---------------- settings ----------------
     def get_setting(self, key: str) -> str:

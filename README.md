@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.3.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.4.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Tính năng bản 1
 
@@ -50,7 +50,22 @@ Chọn sản phẩm → **Đăng lên shop...** → tích các shop → **Bắt 
 4. Báo "Đã điền - chờ bấm Lưu". Bạn kiểm tra thuộc tính bắt buộc của ngành hàng (thương hiệu, xuất xứ...) rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app tự bấm.
 5. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp.
 
-Theo dõi ở tab **Lịch sử đăng**. Nhấp đúp một dòng để chuyển tới đúng tab trình duyệt.
+### Màn hình Theo dõi đăng (từ 0.4.0)
+
+Tab **Theo dõi đăng** cho thấy mọi lượt đăng và **từng bước** của mỗi lượt: mở trang, đăng nhập, tìm form, tải ảnh, tên, mô tả, ngành hàng, giá, kho, cân nặng, kích thước, SKU, lưu.
+
+| Biểu tượng | Ý nghĩa |
+|---|---|
+| ✔ Xong | App làm xong bước này |
+| 👉 Chờ bạn | Bạn cần làm trong tab Shopee (chọn ngành hàng, bấm Lưu) |
+| ⚠ Cần kiểm tra | App đã điền nhưng không chắc đúng ô: có nhiều ô khớp nhãn, hoặc ô kích thước không ghi rõ Rộng/Dài/Cao |
+| ✖ Lỗi | Không tìm thấy ô, Shopee không nhận giá trị, chưa đăng nhập, tab bị đóng... |
+
+- Chọn một bước để xem chi tiết, **cách xử lý** và **ảnh chụp tab Shopee**: ô app đã điền có viền **đỏ**, các ô khác cũng khớp có viền **cam**.
+- Cột "Cần xử lý" đếm số bước lỗi/cần kiểm tra. Tên tab hiện số lượt cần bạn xem. Tích "Chỉ hiện lượt có lỗi / cần xử lý" để lọc.
+- Khi bật "Tự bấm nút Lưu", app **không** tự bấm nếu lượt đó còn bước cần kiểm tra hoặc lỗi.
+- **Xem tab** (hoặc nhấp đúp) để chuyển tới tab Shopee của lượt đó. **Đăng lại** tạo lượt mới sau khi bạn đã xử lý lỗi (vd đã đăng nhập).
+- Ảnh chụp nằm trong `data/screenshots`, bị xóa cùng khi bấm "Xóa lịch sử đã xong".
 
 > Shopee không cho đăng sản phẩm khi chưa chọn ngành hàng và thuộc tính bắt buộc, nên app cố ý để bước này cho người làm.
 > Đăng cùng một nội dung y hệt lên nhiều shop dễ bị coi là đăng trùng. Nên chỉnh tên/mô tả/ảnh khác nhau giữa các shop.

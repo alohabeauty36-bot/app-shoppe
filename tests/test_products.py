@@ -128,3 +128,24 @@ def test_db_products_and_jobs(tmp_path):
     db.delete_product(p.id)
     assert db.list_products() == []
     db.close()
+
+
+def test_db_steps(tmp_path):
+    from app_shoppe.db import STEP_DEFS, STEP_ERROR, STEP_OK, STEP_PENDING, STEP_WARN
+
+    db = Database(tmp_path / "s.db")
+    j = db.create_job(1, 2, "SP", "Shop")
+    db.init_steps(j)
+    rows = db.list_steps(j)
+    assert [r["key"] for r in rows] == [k for k, _ in STEP_DEFS] and rows[0]["status"] == STEP_PENDING
+    db.set_step(j, "price", STEP_WARN, "2 ô", "xem ảnh", "/x/a.png")
+    db.set_step(j, "price", STEP_WARN, "2 ô (lần 2)")  # không mất ảnh cũ
+    db.set_step(j, "sku", STEP_ERROR, "không thấy")
+    db.set_step(j, "name", STEP_OK)
+    price = next(r for r in db.list_steps(j) if r["key"] == "price")
+    assert price["screenshot"] == "/x/a.png" and price["detail"] == "2 ô (lần 2)"
+    assert db.problem_counts() == {j: 2}
+    db.update_job(j, "Lỗi")
+    assert db.clear_finished_jobs() == ["/x/a.png"]
+    assert db.list_steps(j) == []
+    db.close()

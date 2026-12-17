@@ -196,7 +196,7 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.tabs.addTab(profile_page, "Profile / Shop")
         self.tabs.addTab(self.products_tab, "Sản phẩm")
-        self.tabs.addTab(self.history_tab, "Lịch sử đăng")
+        self.tabs.addTab(self.history_tab, HistoryTab.TAB_TITLE)
         self.setCentralWidget(self.tabs)
 
         self.summary_label = QLabel()

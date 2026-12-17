@@ -14,6 +14,9 @@ from ..db import (
     JOB_ERROR,
     JOB_OPENING,
     JOB_WAITING,
+    STEP_ERROR,
+    STEP_RUNNING,
+    STEP_SKIP,
 )
 from ..products import MAX_IMAGES, Product
 from ..shopee_poster import PostOptions, PostPayload, ShopeePoster, capture_diagnostics, load_config
@@ -49,7 +52,9 @@ def build_payload(job_id: int, product: Product, default_price: int | None,
 
 class PostingController(QObject):
     job_changed = Signal(int)          # id lượt đăng có thay đổi
+    step_changed = Signal(int, str, str)  # id lượt, bước, trạng thái bước
     _report = Signal(int, str, str)    # từ luồng Playwright về luồng giao diện
+    _step = Signal(int, str, str, str, str, str)
 
     def __init__(self, main):
         super().__init__(main)
@@ -58,7 +63,11 @@ class PostingController(QObject):
         self.browser = main.browser
         self.db.interrupt_active_jobs()
         self._report.connect(self._on_report)
-        self.poster = ShopeePoster(report=lambda job, status, msg: self._report.emit(job, status, msg))
+        self._step.connect(self._on_step)
+        self.poster = ShopeePoster(
+            report=lambda job, status, msg: self._report.emit(job, status, msg),
+            step_report=lambda job, key, status, detail, hint, shot: self._step.emit(job, key, status, detail, hint, shot),
+        )
         # profile_id -> [(job_id, payload, cfg, options)] đang chờ profile mở xong
         self.waiting: dict[int, list[tuple[int, PostPayload, dict, PostOptions]]] = {}
         self.active: dict[int, str] = {}  # job_id -> trạng thái hiện tại (chỉ lượt chưa xong)
@@ -81,6 +90,7 @@ class PostingController(QObject):
                     skipped += 1
                     continue
                 job_id = self.db.create_job(product.id, pid, product.name, profile.name)
+                self.db.init_steps(job_id)
                 payload = build_payload(job_id, product, req.default_price, req.default_stock)
                 created += 1
                 self.active[job_id] = JOB_WAITING
@@ -89,6 +99,7 @@ class PostingController(QObject):
                 else:
                     self.waiting.setdefault(pid, []).append((job_id, payload, cfg, req.options))
                     self._set(job_id, JOB_OPENING, "Đang mở profile")
+                    self._set_step(job_id, "open", STEP_RUNNING, "Đang mở trình duyệt của shop")
                     if pid not in need_open:
                         need_open.append(pid)
                 self.job_changed.emit(job_id)
@@ -107,12 +118,15 @@ class PostingController(QObject):
             fut = self.browser.run_with_context(pid, run)
         except Exception as exc:  # noqa: BLE001
             self._set(job_id, JOB_ERROR, str(exc))
+            self._set_step(job_id, "open", STEP_ERROR, str(exc), "Mở lại profile rồi bấm \"Đăng lại\".")
             return
 
         def done(f: Future) -> None:
             exc = f.exception()
             if exc is not None:
                 self._report.emit(job_id, JOB_ERROR, str(exc))
+                self._step.emit(job_id, "open", STEP_ERROR, str(exc),
+                                "Mở lại profile rồi bấm \"Đăng lại\".", "")
 
         fut.add_done_callback(done)
 
@@ -133,6 +147,8 @@ class PostingController(QObject):
     def _abort_waiting(self, pid: int, message: str) -> None:
         for job_id, *_ in self.waiting.pop(pid, []):
             self._set(job_id, JOB_ERROR, message)
+            self._set_step(job_id, "open", STEP_ERROR, message,
+                           "Kiểm tra proxy/trình duyệt ở tab Profile, mở được profile rồi bấm \"Đăng lại\".")
 
     # ------------------------------------------------------------------ trạng thái
     def _set(self, job_id: int, status: str, message: str = "") -> None:
@@ -148,6 +164,14 @@ class PostingController(QObject):
             return  # lượt đã bị hủy/kết thúc, bỏ qua báo cáo muộn
         self._set(job_id, status, message)
 
+    def _set_step(self, job_id: int, key: str, status: str, detail: str = "", hint: str = "",
+                  shot: str = "") -> None:
+        self.db.set_step(job_id, key, status, detail, hint, shot)
+        self.step_changed.emit(job_id, key, status)
+
+    def _on_step(self, job_id: int, key: str, status: str, detail: str, hint: str, shot: str) -> None:
+        self._set_step(job_id, key, status, detail, hint, shot)
+
     def active_count(self) -> int:
         return len(self.active)
 
@@ -160,6 +184,42 @@ class PostingController(QObject):
                 self.waiting[pid] = [it for it in items if it[0] != job_id]
             self.browser.submit(self.poster.cancel(job_id))
             self._set(job_id, JOB_CANCELLED, "Đã hủy (tab nếu có vẫn để mở)")
+            for row in self.db.list_steps(job_id):
+                if row["status"] in ("Chưa làm", "Đang làm", "Chờ bạn"):
+                    self.db.set_step(job_id, row["key"], STEP_SKIP, "Đã hủy lượt đăng")
+            self.step_changed.emit(job_id, "", STEP_SKIP)
+
+    def retry(self, job_ids: list[int]) -> tuple[int, list[str]]:
+        """Đăng lại các lượt đã chọn (tạo lượt mới). Trả về (số lượt tạo, lý do bỏ qua)."""
+        from ..products import parse_int
+
+        skipped: list[str] = []
+        created = 0
+        opts = PostOptions(
+            auto_save=self.db.get_setting("post_auto_save") == "1",
+            save_mode=self.db.get_setting("post_save_mode") or "show",
+            tabs_per_profile=self.db.get_int_setting("post_tabs_per_profile", 1),
+        )
+        price = parse_int(self.db.get_setting("post_default_price"))
+        stock = parse_int(self.db.get_setting("post_default_stock"))
+        for job_id in job_ids:
+            row = self.db.get_job(job_id)
+            if row is None:
+                continue
+            if job_id in self.active:
+                skipped.append(f"#{job_id}: đang chạy")
+                continue
+            product = self.db.get_product(row["product_id"])
+            if product is None:
+                skipped.append(f"#{job_id}: sản phẩm đã bị xóa")
+                continue
+            if row["profile_id"] not in self.main.profiles:
+                skipped.append(f"#{job_id}: shop đã bị xóa")
+                continue
+            n, _ = self.start(PostRequest([product], [row["profile_id"]], price, stock, opts,
+                                          skip_already_saved=False))
+            created += n
+        return created, skipped
 
     def show_tab(self, job_id: int) -> Future:
         return self.browser.submit(self.poster.bring_to_front(job_id))

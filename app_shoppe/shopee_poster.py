@@ -38,6 +38,12 @@ from .db import (
     JOB_FILLING,
     JOB_NEED_CATEGORY,
     JOB_SAVED,
+    STEP_ERROR,
+    STEP_OK,
+    STEP_RUNNING,
+    STEP_SKIP,
+    STEP_WAIT,
+    STEP_WARN,
 )
 
 log = logging.getLogger(__name__)
@@ -133,6 +139,8 @@ class PostOptions:
 
 
 Reporter = Callable[[int, str, str], None]  # job_id, trạng thái, ghi chú
+# job_id, bước, trạng thái bước, chi tiết, cách xử lý, đường dẫn ảnh chụp
+StepReporter = Callable[[int, str, str, str, str, str], None]
 
 
 # --------------------------------------------------------------------- JS
@@ -155,7 +163,11 @@ FIND_FIELDS_JS = r"""
     return !owner || owner.startsWith(key + '-');
   };
   document.querySelectorAll('[data-appshoppe^="' + key + '-"]').forEach(e => e.removeAttribute('data-appshoppe'));
-  const mark = fields => { fields.forEach((f, i) => f.setAttribute('data-appshoppe', key + '-' + i)); return fields.length; };
+  let labelText = '', how = '', labelCount = 0;
+  const mark = fields => {
+    fields.forEach((f, i) => f.setAttribute('data-appshoppe', key + '-' + i));
+    return {count: fields.length, how, label: labelText, labels: labelCount};
+  };
 
   // 1) Tìm phần tử nhãn: chữ trùng khớp (ưu tiên khớp chính xác, rồi khớp phần đầu).
   const exact = [], prefix = [];
@@ -174,8 +186,14 @@ FIND_FIELDS_JS = r"""
   }
   const byRank = (a, b) => a[0] - b[0];
   const candidates = exact.sort(byRank).concat(prefix.sort(byRank));
+  // Đếm số nhãn khác nhau trên trang khớp (bỏ phần tử chứa nhãn khác) để biết có dễ nhầm không.
+  const vis = exact.map(c => c[1]).filter(visible);
+  labelCount = vis.filter(a => !vis.some(b => b !== a && a.contains(b))).length;
   for (const [, lab] of candidates) {
     if (!visible(lab)) continue;
+    labelText = (lab.innerText || lab.textContent || '').replace(/\s+/g, ' ').trim()
+      .replace(/^[*\s]+/, '').replace(/\s*\d+\s*\/\s*\d+$/, '').slice(0, 80);
+    how = 'label';
     if (lab.tagName === 'LABEL' && lab.htmlFor) {
       const target = document.getElementById(lab.htmlFor);
       if (target && target.matches(sel) && ok(target)) return mark([target]);
@@ -188,6 +206,7 @@ FIND_FIELDS_JS = r"""
     }
   }
   // 2) Không có nhãn: thử placeholder / aria-label.
+  how = 'placeholder'; labelText = '';
   const byAttr = [...document.querySelectorAll(sel)].filter(f => {
     if (!ok(f)) return false;
     const p = clean(f.getAttribute('placeholder')) || clean(f.getAttribute('aria-label'));
@@ -235,12 +254,61 @@ def _norm_text(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip()
 
 
+HINT_MISSING = ("App không thấy ô \"{title}\" trên trang. Lượt này hãy tự điền ô đó trong tab. "
+                "Để lần sau app tự điền: trên extension bấm Ghi tiếp → bấm vào ô {title} → chọn "
+                "\"Ô này là {title}\" → Xuất file → trong app bấm \"Học từ extension\".")
+HINT_AMBIGUOUS = ("Trang có {n} ô có thể là \"{title}\". App đã điền vào ô viền ĐỎ trong ảnh chụp "
+                  "(ô viền cam là các ô khác cũng khớp). Nếu app chọn sai: sửa tay trong tab, rồi dùng "
+                  "extension gán lại ô {title} để lần sau chọn đúng.")
+HINT_DIMS_ORDER = ("Các ô kích thước không ghi rõ ô nào là Rộng/Dài/Cao nên app điền theo thứ tự Rộng → Dài → Cao. "
+                   "Xem ảnh chụp/tab, nếu sai thì sửa tay; để lần sau đúng, dùng extension gán từng ô "
+                   "Kích thước - Rộng/Dài/Cao.")
+HINT_MISMATCH = ("Shopee không nhận đúng giá trị (ô giới hạn ký tự, sai định dạng, hoặc app điền nhầm ô). "
+                 "Xem ảnh chụp và sửa lại trong tab.")
+HINT_LOGIN = "Đăng nhập Shopee trong tab vừa mở (profile này), rồi chọn lượt này và bấm \"Đăng lại\"."
+HINT_FORM = ("Xem ảnh chụp để biết trang đang hiện gì. Nếu Shopee đã đổi giao diện: dùng extension ghi lại "
+             "thao tác đăng tay, hoặc bấm \"Chụp cấu trúc trang\" rồi gửi file cho người hỗ trợ.")
+HINT_CATEGORY = ("Bấm \"Xem tab\" để chuyển tới tab Shopee và chọn Ngành hàng. "
+                 "App sẽ tự điền các ô còn lại ngay khi chúng hiện ra.")
+HINT_SAVE = "Kiểm tra lại các thuộc tính bắt buộc của ngành hàng (thương hiệu, xuất xứ...) rồi bấm Lưu trong tab."
+HINT_SAVE_REJECTED = ("App đã bấm Lưu nhưng Shopee chưa nhận - thường do thiếu ngành hàng hoặc thuộc tính bắt buộc. "
+                      "Xem ảnh chụp/tab, bổ sung rồi tự bấm Lưu.")
+HINT_IMAGES = ("Không tải được ảnh. Hãy tự tải ảnh trong tab. Để lần sau app tự làm: dùng extension, "
+               "chọn ảnh bằng tay khi đang ghi (ô ảnh tự được nhận ra).")
+
+FIELD_TITLES = {
+    "name": "Tên sản phẩm", "description": "Mô tả sản phẩm", "price": "Giá", "stock": "Kho hàng",
+    "weight": "Cân nặng", "dimensions": "Kích thước", "sku": "SKU",
+}
+HOW_TEXT = {"selector": "theo vị trí đã học từ extension", "label": "theo nhãn", "for": "theo nhãn",
+            "placeholder": "theo chữ gợi ý trong ô"}
+
+
+@dataclass
+class FillResult:
+    status: str                 # ok | missing | mismatch
+    message: str = ""
+    loc: object = None          # ô đã điền
+    others: list | None = None  # các ô khác cũng khớp
+    how: str = ""
+    label: str = ""
+
+    @property
+    def ambiguous(self) -> bool:
+        return bool(self.others)
+
+    def where(self) -> str:
+        how = HOW_TEXT.get(self.how, self.how)
+        return f"{how} \"{self.label}\"" if self.label else how
+
+
 class FieldFiller:
     """Tìm và điền ô trên một trang."""
 
     def __init__(self, page, cfg: dict):
         self.page = page
         self.cfg = cfg
+        self.info: dict = {}
 
     async def find(self, key: str, spec: dict, sel: str = TEXT_FIELD_SELECTOR, allow_hidden: bool = False):
         if spec.get("selector"):
@@ -250,11 +318,13 @@ class FieldFiller:
             except Exception:  # selector viết sai
                 n = 0
             if n:
+                self.info = {"how": "selector", "label": spec["selector"], "count": n, "labels": 1}
                 return [loc.nth(i) for i in range(n)]
-        count = await self.page.evaluate(
+        info = await self.page.evaluate(
             FIND_FIELDS_JS, {"key": key, "labels": spec.get("labels", []), "sel": sel, "allowHidden": allow_hidden}
         )
-        return [self.page.locator(f'[data-appshoppe="{key}-{i}"]') for i in range(count)]
+        self.info = info
+        return [self.page.locator(f'[data-appshoppe="{key}-{i}"]') for i in range(info["count"])]
 
     async def set_value(self, loc, value: str, numeric: bool = False) -> tuple[bool, str]:
         """Điền và đọc lại để chắc chắn. Trả về (thành công, giá trị thực tế)."""
@@ -273,22 +343,30 @@ class FieldFiller:
             return _digits(actual) == _digits(value), actual
         return _norm_text(actual) == _norm_text(value), actual
 
-    async def fill_field(self, key: str, value) -> tuple[str, str]:
-        """Điền một ô. Trả về (kết quả, ghi chú): ok | missing | mismatch."""
+    async def fill_field(self, key: str, value) -> FillResult:
         spec = self.cfg["fields"][key]
         fields = await self.find(key, spec)
+        info = dict(self.info)
         if not fields:
-            return "missing", ""
+            return FillResult("missing")
         numeric = key in ("price", "stock", "weight")
-        for loc in fields:
+        usable = [f for f in fields if await f.is_visible()]
+        for loc in usable or fields:
             ok, actual = await self.set_value(loc, str(value), numeric=numeric)
+            others = [f for f in usable if f is not loc]
+            res = FillResult("ok" if ok else "mismatch", loc=loc, others=others or None,
+                             how=info.get("how", ""), label=info.get("label", ""))
+            if info.get("labels", 1) > 1:
+                # Nhiều chỗ trên trang cùng mang nhãn này -> dễ nhầm.
+                res.message = f"Có {info['labels']} chỗ trên trang mang nhãn giống \"{res.label}\""
             if ok:
-                return "ok", ""
+                return res
             if actual:
-                return "mismatch", f"Shopee nhận '{actual[:40]}' thay vì '{str(value)[:40]}'"
-        return "missing", ""
+                res.message = f"Shopee nhận \"{actual[:40]}\" thay vì \"{str(value)[:40]}\""
+                return res
+        return FillResult("missing")
 
-    async def fill_dimensions(self, dims: tuple[int, int, int]) -> tuple[str, str]:
+    async def fill_dimensions(self, dims: tuple[int, int, int]) -> FillResult:
         spec = self.cfg["fields"]["dimensions"]
         values = dict(zip(("rong", "dai", "cao"), dims))
         learned = spec.get("selectors") or {}
@@ -306,13 +384,15 @@ class FieldFiller:
                     if not ok:
                         bad.append(k)
                 if not bad:
-                    return "ok", ""
+                    return FillResult("ok", loc=locs["rong"], how="selector", label="Rộng/Dài/Cao")
                 if len(bad) < 3:
-                    return "mismatch", "Chưa điền được kích thước: " + ", ".join(bad)
+                    return FillResult("mismatch", "Chưa điền được: " + ", ".join(bad), loc=locs[bad[0]],
+                                      how="selector")
         fields = await self.find("dimensions", spec)
+        info = dict(self.info)
         fields = [f for f in fields if await f.is_visible()]
         if len(fields) < 3:
-            return "missing", ""
+            return FillResult("missing")
         # Ưu tiên khớp theo placeholder R/D/C (Rộng/Dài/Cao), không được thì theo thứ tự cấu hình.
         mapping: dict[str, object] = {}
         for f in fields:
@@ -321,17 +401,26 @@ class FieldFiller:
                                 ("cao", ("c", "cao", "h"))):
                 if ph and any(ph == p or ph.startswith(p + " ") or ph == p + " (cm)" for p in prefixes):
                     mapping.setdefault(k, f)
-        if len(mapping) != 3:
+        by_order = len(mapping) != 3
+        if by_order:
             order = spec.get("order") or ["rong", "dai", "cao"]
             mapping = dict(zip(order, fields[:3]))
         bad = []
         for k, loc in mapping.items():
-            ok, actual = await self.set_value(loc, str(values[k]), numeric=True)
+            ok, _ = await self.set_value(loc, str(values[k]), numeric=True)
             if not ok:
                 bad.append(k)
+        res = FillResult("ok", loc=fields[0], how=info.get("how", ""), label=info.get("label", ""),
+                         others=fields[3:] or None)
+        if len(fields) > 3:
+            res.message = f"Khối kích thước có {len(fields)} ô, app dùng 3 ô đầu"
+        elif by_order:
+            res.message = "Ô không ghi rõ Rộng/Dài/Cao, app điền theo thứ tự " + "/".join(
+                {"rong": "Rộng", "dai": "Dài", "cao": "Cao"}[k] for k in mapping)
         if bad:
-            return "mismatch", "Chưa điền được kích thước: " + ", ".join(bad)
-        return "ok", ""
+            res.status = "mismatch"
+            res.message = "Chưa điền được: " + ", ".join(bad)
+        return res
 
     async def upload_images(self, images: list[str]) -> tuple[bool, str]:
         spec = self.cfg["images"]
@@ -342,11 +431,13 @@ class FieldFiller:
             accept = (await loc.get_attribute("accept")) or ""
             if not accept or "image" in accept or ".jpg" in accept or ".png" in accept:
                 image_inputs.append(loc)
+        how = HOW_TEXT.get(self.info.get("how", ""), "")
         if not image_inputs:
             fallback = self.page.locator(spec.get("fallback_selector") or "input[type=file]")
             if await fallback.count() == 0:
                 return False, "Không thấy ô tải ảnh trên trang"
             image_inputs = [fallback.first]
+            how = "ô tải ảnh đầu tiên trên trang"
         target = image_inputs[0]
         multiple = await target.get_attribute("multiple") is not None
         if multiple:
@@ -357,7 +448,7 @@ class FieldFiller:
                 await asyncio.sleep(1.0)
         wait = min(25.0, 2.0 + float(spec.get("wait_per_image_sec", 1.5)) * len(images))
         await asyncio.sleep(wait)
-        return True, ""
+        return True, f"Đã chọn {len(images)} ảnh ({how})"
 
     async def click_save(self, mode: str) -> bool:
         names = self.cfg["save_buttons"].get(mode) or []
@@ -374,16 +465,57 @@ class FieldFiller:
 class ShopeePoster:
     """Quản lý các lượt đăng đang chạy (dùng trong luồng Playwright)."""
 
-    def __init__(self, report: Reporter):
+    def __init__(self, report: Reporter, step_report: StepReporter | None = None):
         self.report = report
+        self.step_report = step_report or (lambda *a: None)
         self._sems: dict[int, asyncio.Semaphore] = {}
         self._pages: dict[int, object] = {}
         self._cancelled: set[int] = set()
+        self._current_step: dict[int, str] = {}
 
+    # ---------------------------------------------------------------- tiện ích
     def _sem(self, profile_id: int, n: int) -> asyncio.Semaphore:
         if profile_id not in self._sems:
             self._sems[profile_id] = asyncio.Semaphore(max(1, n))
         return self._sems[profile_id]
+
+    def step(self, job: int, key: str, status: str, detail: str = "", hint: str = "", shot: str = "") -> None:
+        if status == STEP_RUNNING:
+            self._current_step[job] = key
+        self.step_report(job, key, status, detail, hint, shot)
+
+    async def screenshot(self, page, job: int, key: str, target=None, others=None) -> str:
+        """Chụp màn hình tab; ô đã điền viền đỏ, ô khác cũng khớp viền cam."""
+        try:
+            folder = paths.data_dir() / "screenshots"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"luot{job}_{key}_{datetime.now().strftime('%H%M%S')}.png"
+            marked = []
+            for loc, color in ([(target, "#e53935")] if target is not None else []) + \
+                              [(o, "#fb8c00") for o in (others or [])]:
+                try:
+                    await loc.evaluate(
+                        "(e, c) => { e.dataset.appshoppeOldOutline = e.style.outline || '';"
+                        " e.style.outline = '3px solid ' + c; e.style.outlineOffset = '2px'; }", color)
+                    marked.append(loc)
+                except Exception:  # noqa: BLE001
+                    pass
+            if target is not None:
+                try:
+                    await target.scroll_into_view_if_needed(timeout=3000)
+                except Exception:  # noqa: BLE001
+                    pass
+            await page.screenshot(path=str(path), timeout=15000)
+            for loc in marked:
+                try:
+                    await loc.evaluate("e => { e.style.outline = e.dataset.appshoppeOldOutline || '';"
+                                       " e.style.outlineOffset = ''; }")
+                except Exception:  # noqa: BLE001
+                    pass
+            return str(path)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Không chụp được màn hình lượt %s: %s", job, exc)
+            return ""
 
     async def cancel(self, job_id: int) -> None:
         self._cancelled.add(job_id)
@@ -398,159 +530,246 @@ class ShopeePoster:
     def forget_profile(self, profile_id: int) -> None:
         self._sems.pop(profile_id, None)
 
+    # ---------------------------------------------------------------- chạy
     async def run_job(self, context, profile_id: int, payload: PostPayload, cfg: dict, opts: PostOptions) -> None:
         async with self._sem(profile_id, opts.tabs_per_profile):
-            if payload.job_id in self._cancelled:
+            job = payload.job_id
+            if job in self._cancelled:
                 return
             try:
                 await self._run(context, payload, cfg, opts)
             except Exception as exc:  # noqa: BLE001
                 text = str(exc)
-                page = self._pages.get(payload.job_id)
+                page = self._pages.get(job)
                 left_form = False
                 try:
                     left_form = page is not None and not page.is_closed() \
                         and cfg["new_product_url_marker"] not in page.url
                 except Exception:  # noqa: BLE001
                     pass
+                cur = self._current_step.get(job, "open")
                 if left_form:
                     # Người dùng bấm Lưu khi app còn đang điền -> trang đã chuyển đi.
-                    self.report(payload.job_id, JOB_SAVED,
+                    self.step(job, cur, STEP_WARN, "Trang đã chuyển đi khi app đang làm bước này",
+                              "Mở sản phẩm vừa lưu trên Shopee để kiểm tra các ô app chưa kịp điền.")
+                    self.step(job, "save", STEP_OK, "Trang đã chuyển khỏi form (đã lưu)")
+                    self.report(job, JOB_SAVED,
                                 "Trang đã chuyển khỏi form trước khi app điền xong - hãy kiểm tra lại sản phẩm")
                 elif "closed" in text.lower() or "Target page" in text:
                     msg = "Trình duyệt hoặc tab đã bị đóng trước khi xong"
-                    self.report(payload.job_id, JOB_CLOSED, msg)
+                    self.step(job, cur, STEP_ERROR, msg, "Mở lại profile rồi bấm \"Đăng lại\".")
+                    self.report(job, JOB_CLOSED, msg)
                 else:
-                    log.exception("Lượt đăng %s lỗi", payload.job_id)
-                    self.report(payload.job_id, JOB_ERROR, text.splitlines()[0][:300] if text else repr(exc))
+                    log.exception("Lượt đăng %s lỗi", job)
+                    first = text.splitlines()[0][:300] if text else repr(exc)
+                    shot = await self.screenshot(page, job, cur) if page is not None and not page.is_closed() else ""
+                    self.step(job, cur, STEP_ERROR, first, HINT_FORM, shot)
+                    self.report(job, JOB_ERROR, first)
             finally:
-                self._cancelled.discard(payload.job_id)
-                self._pages.pop(payload.job_id, None)
+                self._cancelled.discard(job)
+                self._pages.pop(job, None)
+                self._current_step.pop(job, None)
+
+    async def _fill_and_report(self, page, filler: FieldFiller, job: int, key: str, value) -> FillResult:
+        title = FIELD_TITLES[key]
+        res = await (filler.fill_dimensions(value) if key == "dimensions" else filler.fill_field(key, value))
+        shown = "x".join(map(str, value)) if key == "dimensions" else re.sub(r"\s+", " ", str(value))
+        if len(shown) > 60:
+            shown = shown[:57] + "..."
+        if res.status == "ok":
+            detail = f"Đã điền \"{shown}\" vào ô tìm {res.where()}"
+            if res.ambiguous or res.message:
+                shot = await self.screenshot(page, job, key, res.loc, res.others)
+                n = 1 + len(res.others or [])
+                detail += ". " + (res.message or f"Có {n} ô khớp, app chọn ô đầu tiên")
+                if key == "dimensions" and not res.ambiguous:
+                    hint = HINT_DIMS_ORDER
+                else:
+                    hint = HINT_AMBIGUOUS.format(n=max(n, 2), title=title)
+                self.step(job, key, STEP_WARN, detail, hint, shot)
+            else:
+                self.step(job, key, STEP_OK, detail)
+        elif res.status == "mismatch":
+            shot = await self.screenshot(page, job, key, res.loc, res.others)
+            self.step(job, key, STEP_ERROR, f"Điền \"{shown}\" {res.where()}: {res.message}", HINT_MISMATCH, shot)
+        return res
 
     async def _run(self, context, p: PostPayload, cfg: dict, opts: PostOptions) -> None:
         job = p.job_id
+        loop = asyncio.get_running_loop()
         self.report(job, JOB_FILLING, "Mở trang thêm sản phẩm")
+        self.step(job, "open", STEP_RUNNING, cfg["add_product_url"])
         page = await context.new_page()
         self._pages[job] = page
         await page.goto(cfg["add_product_url"], wait_until="domcontentloaded", timeout=cfg["page_timeout_ms"])
+        self.step(job, "open", STEP_OK, "Đã mở " + page.url[:120])
         filler = FieldFiller(page, cfg)
 
         # Đợi form hiện ra (trang dạng ứng dụng, tải dần).
-        loop = asyncio.get_running_loop()
+        self.step(job, "login", STEP_RUNNING)
+        self.step(job, "form", STEP_RUNNING, "Đang chờ trang tải")
         deadline = loop.time() + float(cfg["form_ready_timeout_sec"])
         while True:
             url = page.url.lower()
             if any(m.lower() in url for m in cfg["login_url_markers"]):
+                shot = await self.screenshot(page, job, "login")
+                self.step(job, "login", STEP_ERROR, "Shopee chuyển sang trang đăng nhập: " + page.url[:100],
+                          HINT_LOGIN, shot)
+                self.step(job, "form", STEP_SKIP)
                 self.report(job, JOB_ERROR, "Profile chưa đăng nhập Shopee - hãy đăng nhập trong tab vừa mở rồi đăng lại")
                 return
             if await filler.find("name", cfg["fields"]["name"]):
                 break
             if loop.time() > deadline:
-                self.report(job, JOB_ERROR, "Không tìm thấy ô 'Tên sản phẩm'. Có thể Shopee đã đổi giao diện: "
-                                            "dùng nút 'Chụp cấu trúc trang' rồi gửi file cho người hỗ trợ")
+                shot = await self.screenshot(page, job, "form")
+                self.step(job, "login", STEP_OK, "Không bị chuyển sang trang đăng nhập")
+                self.step(job, "form", STEP_ERROR,
+                          f"Sau {cfg['form_ready_timeout_sec']} giây vẫn không thấy ô \"Tên sản phẩm\" ({page.url[:80]})",
+                          HINT_FORM, shot)
+                self.report(job, JOB_ERROR, "Không tìm thấy ô 'Tên sản phẩm'. Xem màn hình Theo dõi đăng để biết chi tiết")
                 return
             await asyncio.sleep(1.0)
+        self.step(job, "login", STEP_OK, "Đã đăng nhập")
+        self.step(job, "form", STEP_OK, "Đã thấy form")
         if job in self._cancelled:
             self.report(job, JOB_CANCELLED, "Đã hủy")
             return
 
-        notes: list[str] = []
+        problems = 0
         if p.images:
             self.report(job, JOB_FILLING, f"Đang tải {len(p.images)} ảnh")
+            self.step(job, "images", STEP_RUNNING, f"Đang tải {len(p.images)} ảnh")
             ok, msg = await filler.upload_images(p.images)
-            if not ok:
-                notes.append(msg)
+            if ok:
+                self.step(job, "images", STEP_OK, msg + ". Hãy liếc qua tab xem ảnh đã lên đủ chưa")
+            else:
+                problems += 1
+                self.step(job, "images", STEP_ERROR, msg, HINT_IMAGES, await self.screenshot(page, job, "images"))
+        else:
+            self.step(job, "images", STEP_SKIP, "Sản phẩm không có ảnh")
 
         self.report(job, JOB_FILLING, "Điền tên và mô tả")
         for key, value in (("name", p.name), ("description", p.description)):
-            result, msg = await filler.fill_field(key, value)
-            if result == "missing":
-                notes.append(f"Không tìm thấy ô {LABELS[key]}")
-            elif result == "mismatch":
-                notes.append(f"{LABELS[key]}: {msg}")
+            self.step(job, key, STEP_RUNNING)
+            res = await self._fill_and_report(page, filler, job, key, value)
+            if res.status == "missing":
+                problems += 1
+                shot = await self.screenshot(page, job, key)
+                self.step(job, key, STEP_ERROR, f"Không tìm thấy ô {FIELD_TITLES[key]}",
+                          HINT_MISSING.format(title=FIELD_TITLES[key]), shot)
+            elif res.status != "ok" or res.ambiguous or res.message:
+                problems += 1
 
         # Các ô chỉ hiện sau khi chọn ngành hàng.
         pending: dict[str, object] = {}
-        if p.price:
-            pending["price"] = p.price
-        if p.stock is not None:
-            pending["stock"] = p.stock
-        if p.weight_g:
-            pending["weight"] = p.weight_g
-        if p.dims:
-            pending["dimensions"] = p.dims
-        if p.sku:
-            pending["sku"] = p.sku
+        values = {"price": p.price, "stock": p.stock, "weight": p.weight_g, "dimensions": p.dims, "sku": p.sku}
+        for key, value in values.items():
+            if value is None or value == "" or (key == "price" and not value):
+                if key in ("price", "stock", "weight"):
+                    problems += 1
+                    self.step(job, key, STEP_WARN, f"Excel/giá trị mặc định không có {FIELD_TITLES[key].lower()}",
+                              f"Tự nhập {FIELD_TITLES[key].lower()} trong tab trước khi Lưu.")
+                else:
+                    self.step(job, key, STEP_SKIP, f"Không có {FIELD_TITLES[key]} trong dữ liệu")
+            else:
+                pending[key] = value
 
         deadline = loop.time() + opts.wait_fields_minutes * 60
         asked = False
+        appeared_after_ask = False  # có ô nào hiện ra sau khi chờ chọn ngành hàng không
         while pending:
             for key in list(pending):
-                if key == "dimensions":
-                    result, msg = await filler.fill_dimensions(pending[key])
-                else:
-                    result, msg = await filler.fill_field(key, pending[key])
-                if result == "ok":
+                res = await self._fill_and_report(page, filler, job, key, pending[key])
+                if res.status != "missing":
+                    appeared_after_ask = appeared_after_ask or asked
                     pending.pop(key)
-                elif result == "mismatch":
-                    notes.append(f"{LABELS[key]}: {msg}")
-                    pending.pop(key)
+                    if res.status != "ok" or res.ambiguous or res.message:
+                        problems += 1
             if not pending:
                 break
             if page.is_closed():
+                self.step(job, "category", STEP_ERROR, "Tab đã đóng khi đang chờ chọn ngành hàng")
                 self.report(job, JOB_CLOSED, "Tab đã bị đóng trước khi điền xong")
                 return
             if job in self._cancelled:
+                self.step(job, "category", STEP_SKIP, "Đã hủy")
                 self.report(job, JOB_CANCELLED, "Đã hủy")
                 return
             if loop.time() > deadline:
-                notes.append("Hết thời gian chờ, chưa điền: " + ", ".join(LABELS[k] for k in pending))
+                for key in pending:
+                    problems += 1
+                    shot = await self.screenshot(page, job, key)
+                    self.step(job, key, STEP_ERROR,
+                              f"Sau {opts.wait_fields_minutes:g} phút vẫn không thấy ô {FIELD_TITLES[key]}",
+                              HINT_MISSING.format(title=FIELD_TITLES[key]), shot)
+                if appeared_after_ask:
+                    self.step(job, "category", STEP_OK, "Đã chọn (các ô bán hàng đã hiện ra)")
+                else:
+                    self.step(job, "category", STEP_WARN, "Hết thời gian chờ - có thể chưa chọn ngành hàng",
+                              HINT_CATEGORY)
                 break
             if not asked:
+                waiting_for = ", ".join(FIELD_TITLES[k] for k in pending)
+                self.step(job, "category", STEP_WAIT, "Đang chờ bạn chọn ngành hàng. Sau đó app tự điền: " + waiting_for,
+                          HINT_CATEGORY)
+                for key in pending:
+                    self.step(job, key, STEP_WAIT, "Chờ ô hiện ra sau khi chọn ngành hàng")
                 self.report(job, JOB_NEED_CATEGORY,
-                            "Hãy chọn Ngành hàng trong tab này. App sẽ tự điền: "
-                            + ", ".join(LABELS[k] for k in pending))
+                            "Hãy chọn Ngành hàng trong tab này. App sẽ tự điền: " + waiting_for)
                 asked = True
             await asyncio.sleep(opts.poll_sec)
+        if asked and not pending:
+            self.step(job, "category", STEP_OK, "Đã chọn (các ô bán hàng đã hiện ra)")
+        elif not asked:
+            self.step(job, "category", STEP_WAIT, "Nhớ chọn đúng Ngành hàng trước khi Lưu", HINT_CATEGORY)
 
-        summary = "; ".join(notes)
+        note = f" ({problems} mục cần kiểm tra - xem Theo dõi đăng)" if problems else ""
         marker = cfg["new_product_url_marker"]
-        if opts.auto_save and not pending:
+        clicked_at = None
+        if opts.auto_save and problems == 0:
             if await filler.click_save(opts.save_mode):
-                self.report(job, JOB_FILLED, "Đã bấm Lưu, đang chờ Shopee xử lý"
-                            + (f" ({summary})" if summary else ""))
+                clicked_at = loop.time()
+                self.step(job, "save", STEP_RUNNING, "Đã bấm Lưu, đang chờ Shopee xử lý")
+                self.report(job, JOB_FILLED, "Đã bấm Lưu, đang chờ Shopee xử lý")
             else:
-                notes.append("Không thấy nút Lưu, hãy tự bấm")
-                summary = "; ".join(notes)
-                self.report(job, JOB_FILLED, "Kiểm tra lại rồi tự bấm Lưu. " + summary)
+                shot = await self.screenshot(page, job, "save")
+                self.step(job, "save", STEP_WAIT, "Không thấy nút Lưu để tự bấm", HINT_SAVE, shot)
+                self.report(job, JOB_FILLED, "Không thấy nút Lưu - hãy tự bấm")
         else:
+            why = " (không tự bấm vì còn mục cần kiểm tra)" if opts.auto_save and problems else ""
+            self.step(job, "save", STEP_WAIT, "Chờ bạn kiểm tra rồi bấm Lưu" + why, HINT_SAVE)
             self.report(job, JOB_FILLED,
-                        "Kiểm tra lại ngành hàng, thuộc tính bắt buộc (thương hiệu...) rồi bấm Lưu"
-                        + (f". Lưu ý: {summary}" if summary else ""))
+                        "Kiểm tra lại ngành hàng, thuộc tính bắt buộc (thương hiệu...) rồi bấm Lưu" + note)
 
         # Theo dõi: trang rời khỏi form thêm sản phẩm = đã lưu.
         watch_deadline = loop.time() + opts.watch_minutes * 60
+        warned_reject = False
         while True:
             if page.is_closed():
+                self.step(job, "save", STEP_ERROR, "Tab đã đóng mà chưa thấy lưu sản phẩm",
+                          "Nếu chưa lưu: chọn lượt này và bấm \"Đăng lại\".")
                 self.report(job, JOB_CLOSED, "Tab đã đóng mà chưa thấy lưu sản phẩm")
                 break
             if marker not in page.url:
-                self.report(job, JOB_SAVED, "Trang đã chuyển khỏi form (Shopee đã nhận sản phẩm)")
+                if not asked:
+                    self.step(job, "category", STEP_OK, "Đã chọn (Shopee đã nhận sản phẩm)")
+                self.step(job, "save", STEP_OK, "Shopee đã nhận sản phẩm (trang đã chuyển khỏi form)")
+                self.report(job, JOB_SAVED, "Trang đã chuyển khỏi form (Shopee đã nhận sản phẩm)" + note)
                 break
             if job in self._cancelled:
+                self.step(job, "save", STEP_SKIP, "Ngừng theo dõi (tab vẫn mở)")
                 self.report(job, JOB_CANCELLED, "Ngừng theo dõi (tab vẫn mở)")
                 break
+            if clicked_at is not None and not warned_reject and loop.time() - clicked_at > 20:
+                warned_reject = True
+                shot = await self.screenshot(page, job, "save")
+                self.step(job, "save", STEP_WARN, "Đã bấm Lưu 20 giây nhưng trang vẫn ở form", HINT_SAVE_REJECTED, shot)
+                self.report(job, JOB_FILLED, "Shopee chưa nhận khi bấm Lưu - xem Theo dõi đăng")
             if loop.time() > watch_deadline:
+                self.step(job, "save", STEP_WARN, "Ngừng theo dõi sau thời gian chờ", "Kiểm tra tab Shopee.")
                 self.report(job, JOB_FILLED, "Ngừng theo dõi sau thời gian chờ - hãy kiểm tra tab")
                 break
             await asyncio.sleep(opts.poll_sec)
-        self._pages.pop(job, None)
-
-
-LABELS = {
-    "name": "Tên sản phẩm", "description": "Mô tả", "price": "Giá", "stock": "Kho hàng",
-    "weight": "Cân nặng", "dimensions": "Kích thước", "sku": "SKU",
-}
 
 
 async def capture_diagnostics(context, out_dir: Path) -> Path:

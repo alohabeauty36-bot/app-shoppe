@@ -1,15 +1,29 @@
-"""Tab Lịch sử đăng: theo dõi các lượt đăng sản phẩm."""
+"""Màn hình Theo dõi đăng: mọi lượt đăng và từng bước của mỗi lượt.
+
+Bước lỗi / cần kiểm tra / chờ bạn được tô màu, có ghi chú cách xử lý và ảnh chụp
+tab Shopee (ô app đã điền viền đỏ, các ô khác cũng khớp viền cam).
+"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QBrush, QColor
+import os
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QCheckBox,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTextBrowser,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -22,110 +36,359 @@ from ..db import (
     JOB_FILLED,
     JOB_NEED_CATEGORY,
     JOB_SAVED,
+    STEP_ERROR,
+    STEP_OK,
+    STEP_PENDING,
+    STEP_PROBLEMS,
+    STEP_RUNNING,
+    STEP_SKIP,
+    STEP_WAIT,
+    STEP_WARN,
 )
 from .dialogs import ask_yes_no
 
-COLUMNS = ["ID", "Cập nhật", "Shop", "Sản phẩm", "Trạng thái", "Ghi chú"]
-C_ID, C_TIME, C_SHOP, C_PRODUCT, C_STATUS, C_MSG = range(len(COLUMNS))
-STATUS_COLORS = {
+JOB_COLUMNS = ["ID", "Cập nhật", "Shop", "Sản phẩm", "Trạng thái", "Cần xử lý", "Ghi chú"]
+J_ID, J_TIME, J_SHOP, J_PRODUCT, J_STATUS, J_PROBLEMS, J_MSG = range(len(JOB_COLUMNS))
+STEP_COLUMNS = ["", "Bước", "Trạng thái", "Chi tiết", "Cách xử lý", "Ảnh"]
+S_ICON, S_TITLE, S_STATUS, S_DETAIL, S_HINT, S_SHOT = range(len(STEP_COLUMNS))
+
+JOB_COLORS = {
     JOB_SAVED: QColor("#2e7d32"),
     JOB_ERROR: QColor("#c62828"),
     JOB_CLOSED: QColor("#8d6e63"),
     JOB_NEED_CATEGORY: QColor("#e65100"),
     JOB_FILLED: QColor("#1565c0"),
 }
-ATTENTION = (JOB_NEED_CATEGORY, JOB_FILLED)
+STEP_STYLE = {  # biểu tượng, màu chữ, màu nền
+    STEP_PENDING: ("○", QColor("#9e9e9e"), None),
+    STEP_RUNNING: ("⏳", QColor("#1565c0"), None),
+    STEP_OK: ("✔", QColor("#2e7d32"), None),
+    STEP_WARN: ("⚠", QColor("#e65100"), QColor("#fff3e0")),
+    STEP_ERROR: ("✖", QColor("#c62828"), QColor("#ffebee")),
+    STEP_WAIT: ("👉", QColor("#6a1b9a"), QColor("#f3e5f5")),
+    STEP_SKIP: ("–", QColor("#9e9e9e"), None),
+}
+ATTENTION_JOBS = (JOB_NEED_CATEGORY, JOB_FILLED)
+
+
+def _open_path(path: Path) -> None:
+    if sys.platform == "win32":
+        os.startfile(path)  # noqa: S606
+    else:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
 
 class HistoryTab(QWidget):
+    TAB_TITLE = "Theo dõi đăng"
+
     def __init__(self, main):
         super().__init__()
         self.main = main
         self.db = main.db
+        self._shown_job: int | None = None
+        self._shot_path: str = ""
 
+        # ---------------- thanh công cụ
         tb = QToolBar()
         tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-        a_show = QAction("👁 Xem tab", self)
-        a_show.setToolTip("Đưa tab Shopee của lượt đăng này lên trước")
-        a_show.triggered.connect(self.show_tab)
-        a_cancel = QAction("⏹ Hủy lượt đăng", self)
-        a_cancel.triggered.connect(self.cancel)
-        a_clear = QAction("Xóa lịch sử đã xong", self)
-        a_clear.triggered.connect(self.clear)
-        a_reload = QAction("🔄 Làm mới", self)
-        a_reload.triggered.connect(self.refresh)
-        for a in (a_show, a_cancel, a_clear, a_reload):
+
+        def act(text, slot, tip=None):
+            a = QAction(text, self)
+            a.triggered.connect(slot)
+            if tip:
+                a.setToolTip(tip)
             tb.addAction(a)
+            return a
+
+        act("👁 Xem tab", self.show_tab, "Chuyển tới tab Shopee của lượt đang chọn")
+        act("🔁 Đăng lại", self.retry, "Tạo lượt đăng mới cho các lượt đang chọn (sau khi đã xử lý lỗi)")
+        act("⏹ Hủy lượt đăng", self.cancel)
+        tb.addSeparator()
+        act("Xóa lịch sử đã xong", self.clear)
+        act("🔄 Làm mới", self.refresh)
+        self.only_problems = QCheckBox("Chỉ hiện lượt có lỗi / cần xử lý")
+        self.only_problems.toggled.connect(self.refresh)
+
+        top_bar = QHBoxLayout()
+        top_bar.addWidget(tb)
+        top_bar.addStretch(1)
+        top_bar.addWidget(self.only_problems)
 
         self.summary = QLabel()
-        self.table = QTableWidget(0, len(COLUMNS))
-        self.table.setHorizontalHeaderLabels(COLUMNS)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setAlternatingRowColors(True)
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setStretchLastSection(True)
-        for col, w in ((C_ID, 50), (C_TIME, 140), (C_SHOP, 160), (C_PRODUCT, 280), (C_STATUS, 170)):
-            self.table.setColumnWidth(col, w)
-        self.table.doubleClicked.connect(lambda _: self.show_tab())
+        self.summary.setStyleSheet("font-weight: bold")
 
-        hint = QLabel("Dòng màu cam/xanh dương đang chờ bạn thao tác trong trình duyệt "
-                      "(chọn ngành hàng, kiểm tra rồi bấm Lưu). Nhấp đúp để chuyển tới tab đó.")
-        hint.setStyleSheet("color: #555")
+        # ---------------- bảng lượt đăng
+        self.jobs = QTableWidget(0, len(JOB_COLUMNS))
+        self.jobs.setHorizontalHeaderLabels(JOB_COLUMNS)
+        self.jobs.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.jobs.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.jobs.verticalHeader().setVisible(False)
+        self.jobs.setAlternatingRowColors(True)
+        h = self.jobs.horizontalHeader()
+        h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        h.setStretchLastSection(True)
+        for col, w in ((J_ID, 50), (J_TIME, 135), (J_SHOP, 150), (J_PRODUCT, 260), (J_STATUS, 170),
+                       (J_PROBLEMS, 80)):
+            self.jobs.setColumnWidth(col, w)
+        self.jobs.itemSelectionChanged.connect(self._on_job_selected)
+        self.jobs.doubleClicked.connect(lambda _: self.show_tab())
+
+        # ---------------- bảng các bước
+        self.steps_title = QLabel("Chọn một lượt đăng ở bảng trên để xem từng bước.")
+        self.steps_title.setStyleSheet("font-weight: bold; padding-top: 4px")
+        self.steps = QTableWidget(0, len(STEP_COLUMNS))
+        self.steps.setHorizontalHeaderLabels(STEP_COLUMNS)
+        self.steps.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.steps.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.steps.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.steps.verticalHeader().setVisible(False)
+        self.steps.setWordWrap(True)
+        sh = self.steps.horizontalHeader()
+        sh.setSectionResizeMode(S_ICON, QHeaderView.ResizeMode.Fixed)
+        sh.setSectionResizeMode(S_DETAIL, QHeaderView.ResizeMode.Stretch)
+        sh.setSectionResizeMode(S_HINT, QHeaderView.ResizeMode.Stretch)
+        self.steps.setColumnWidth(S_ICON, 30)
+        self.steps.setColumnWidth(S_TITLE, 190)
+        self.steps.setColumnWidth(S_STATUS, 100)
+        self.steps.setColumnWidth(S_SHOT, 45)
+        self.steps.itemSelectionChanged.connect(self._on_step_selected)
+
+        # ---------------- khung xem chi tiết bước + ảnh
+        self.step_detail = QTextBrowser()
+        self.step_detail.setOpenExternalLinks(False)
+        self.step_detail.setMinimumWidth(280)
+        self.shot_label = QLabel("Chưa có ảnh chụp")
+        self.shot_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.shot_label.setMinimumHeight(180)
+        self.shot_label.setStyleSheet("background:#fafafa;border:1px solid #ddd;color:#888")
+        self.open_shot_btn = QPushButton("Mở ảnh lớn")
+        self.open_shot_btn.setEnabled(False)
+        self.open_shot_btn.clicked.connect(lambda: self._shot_path and _open_path(Path(self._shot_path)))
+        side = QWidget()
+        side_l = QVBoxLayout(side)
+        side_l.setContentsMargins(0, 0, 0, 0)
+        side_l.addWidget(self.step_detail, 1)
+        side_l.addWidget(self.shot_label, 2)
+        side_l.addWidget(self.open_shot_btn)
+
+        steps_box = QWidget()
+        steps_l = QVBoxLayout(steps_box)
+        steps_l.setContentsMargins(0, 0, 0, 0)
+        steps_l.addWidget(self.steps_title)
+        steps_l.addWidget(self.steps)
+
+        bottom = QSplitter(Qt.Orientation.Horizontal)
+        bottom.addWidget(steps_box)
+        bottom.addWidget(side)
+        bottom.setStretchFactor(0, 3)
+        bottom.setStretchFactor(1, 2)
+
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.addWidget(self.jobs)
+        split.addWidget(bottom)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 3)
+
+        hint = QLabel("👉 Chờ bạn  ⚠ Cần kiểm tra  ✖ Lỗi  ✔ Xong — chọn một bước để xem chi tiết, "
+                      "cách xử lý và ảnh chụp tab Shopee (ô app điền viền đỏ).")
+        hint.setStyleSheet("color:#555")
         hint.setWordWrap(True)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(tb)
-        layout.addWidget(hint)
+        layout.addLayout(top_bar)
         layout.addWidget(self.summary)
-        layout.addWidget(self.table)
+        layout.addWidget(hint)
+        layout.addWidget(split, 1)
 
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(300)
         self._timer.timeout.connect(self.refresh)
         main.posting.job_changed.connect(lambda _: self._timer.start())
+        main.posting.step_changed.connect(self._on_step_changed)
         self.refresh()
 
+    # ------------------------------------------------------------------ lượt đăng
     def selected_ids(self) -> list[int]:
-        rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()})
-        return [int(self.table.item(r, C_ID).text()) for r in rows]
+        rows = sorted({i.row() for i in self.jobs.selectionModel().selectedRows()})
+        return [int(self.jobs.item(r, J_ID).text()) for r in rows]
+
+    def _on_step_changed(self, job_id: int, _key: str, status: str) -> None:
+        self._timer.start()
+        if status in STEP_PROBLEMS or status == STEP_WAIT:
+            self.main.status("Lượt đăng #%d có bước cần bạn xem - mở tab \"%s\"" % (job_id, self.TAB_TITLE), 10000)
 
     def refresh(self) -> None:
         selected = set(self.selected_ids())
+        problems = self.db.problem_counts()
         jobs = self.db.list_jobs()
-        self.table.setRowCount(len(jobs))
-        counts: dict[str, int] = {}
+        if self.only_problems.isChecked():
+            jobs = [j for j in jobs if problems.get(j["id"]) or j["status"] in ATTENTION_JOBS + (JOB_ERROR, JOB_CLOSED)]
+        self.jobs.blockSignals(True)
+        self.jobs.setRowCount(len(jobs))
         for row, j in enumerate(jobs):
-            counts[j["status"]] = counts.get(j["status"], 0) + 1
-            values = [str(j["id"]), j["updated_at"], j["profile_name"], j["product_name"], j["status"], j["message"]]
-            color = STATUS_COLORS.get(j["status"])
+            n_prob = problems.get(j["id"], 0)
+            values = [str(j["id"]), j["updated_at"], j["profile_name"], j["product_name"], j["status"],
+                      f"⚠ {n_prob}" if n_prob else "", j["message"]]
+            color = JOB_COLORS.get(j["status"])
             for col, v in enumerate(values):
                 item = QTableWidgetItem(v)
-                if col == C_STATUS and color is not None:
+                if col == J_STATUS and color is not None:
                     item.setForeground(QBrush(color))
-                if col == C_MSG:
+                if col == J_PROBLEMS and n_prob:
+                    item.setForeground(QBrush(QColor("#c62828")))
+                    item.setBackground(QBrush(QColor("#ffebee")))
+                if col == J_MSG:
                     item.setToolTip(v)
-                self.table.setItem(row, col, item)
+                self.jobs.setItem(row, col, item)
             if j["id"] in selected:
-                self.table.selectRow(row)
-        active = sum(n for s, n in counts.items() if s in JOB_ACTIVE)
-        waiting_user = sum(n for s, n in counts.items() if s in ATTENTION)
-        self.summary.setText(
-            f"Đang chạy: {active}  |  Chờ bạn thao tác: {waiting_user}  |  Đã lưu: {counts.get(JOB_SAVED, 0)}"
-            f"  |  Lỗi: {counts.get(JOB_ERROR, 0)}"
-        )
-        idx = self.main.tabs.indexOf(self) if hasattr(self.main, "tabs") else -1
-        if idx >= 0:
-            self.main.tabs.setTabText(idx, f"Lịch sử đăng ({waiting_user})" if waiting_user else "Lịch sử đăng")
+                self.jobs.selectRow(row)
+        self.jobs.blockSignals(False)
 
-    def show_tab(self) -> None:
+        all_jobs = self.db.list_jobs()
+        counts: dict[str, int] = {}
+        for j in all_jobs:
+            counts[j["status"]] = counts.get(j["status"], 0) + 1
+        active = sum(n for st, n in counts.items() if st in JOB_ACTIVE)
+        waiting_user = sum(n for st, n in counts.items() if st in ATTENTION_JOBS)
+        with_problems = sum(1 for j in all_jobs if problems.get(j["id"]))
+        need = sum(1 for j in all_jobs if problems.get(j["id"]) or j["status"] in ATTENTION_JOBS)
+        self.summary.setText(
+            f"Đang chạy: {active}   |   Chờ bạn thao tác: {waiting_user}   |   "
+            f"Có lỗi/cần kiểm tra: {with_problems}   |   Đã lưu: {counts.get(JOB_SAVED, 0)}"
+        )
+        tabs = getattr(self.main, "tabs", None)
+        if tabs is not None:
+            idx = tabs.indexOf(self)
+            tabs.setTabText(idx, f"{self.TAB_TITLE} ({need} cần xem)" if need else self.TAB_TITLE)
+
+        # Chưa chọn lượt nào: tự chọn lượt mới nhất để bảng bước không trống.
+        if not self.selected_ids() and self.jobs.rowCount():
+            self.jobs.selectRow(0)
+        else:
+            self._show_steps(self._current_job())
+
+    def _current_job(self) -> int | None:
         ids = self.selected_ids()
-        if len(ids) != 1:
+        return ids[0] if ids else None
+
+    def _on_job_selected(self) -> None:
+        self._show_steps(self._current_job())
+
+    # ------------------------------------------------------------------ các bước
+    def _show_steps(self, job_id: int | None) -> None:
+        if job_id is None:
+            self.steps.setRowCount(0)
+            self.steps_title.setText("Chọn một lượt đăng ở bảng trên để xem từng bước.")
+            self._show_step_detail(None)
             return
-        self.main.posting.show_tab(ids[0])
+        job = self.db.get_job(job_id)
+        if job is None:
+            return
+        keep_key = None
+        if self._shown_job == job_id:
+            rows = self.steps.selectionModel().selectedRows()
+            if rows:
+                keep_key = self.steps.item(rows[0].row(), S_TITLE).data(Qt.ItemDataRole.UserRole)
+        self._shown_job = job_id
+        self.steps_title.setText(f"Các bước của lượt #{job_id}: {job['product_name']}  →  {job['profile_name']}"
+                                 f"   ({job['status']})")
+        rows = self.db.list_steps(job_id)
+        self.steps.blockSignals(True)
+        self.steps.setRowCount(len(rows))
+        first_problem = None
+        bold = QFont()
+        bold.setBold(True)
+        for r, st in enumerate(rows):
+            icon, fg, bg = STEP_STYLE.get(st["status"], ("", None, None))
+            cells = [icon, st["title"], st["status"], st["detail"], st["hint"], "📷" if st["screenshot"] else ""]
+            for c, v in enumerate(cells):
+                item = QTableWidgetItem(v)
+                if c in (S_DETAIL, S_HINT):
+                    item.setToolTip(v)
+                if fg is not None and c in (S_ICON, S_STATUS):
+                    item.setForeground(QBrush(fg))
+                if bg is not None:
+                    item.setBackground(QBrush(bg))
+                if st["status"] in STEP_PROBLEMS + (STEP_WAIT,) and c == S_STATUS:
+                    item.setFont(bold)
+                self.steps.setItem(r, c, item)
+            self.steps.item(r, S_TITLE).setData(Qt.ItemDataRole.UserRole, st["key"])
+            if first_problem is None and st["status"] in STEP_PROBLEMS + (STEP_WAIT,):
+                first_problem = r
+        self.steps.resizeRowsToContents()
+        self.steps.blockSignals(False)
+        target = None
+        if keep_key is not None:
+            target = next((r for r, st in enumerate(rows) if st["key"] == keep_key), None)
+        if target is None:
+            target = first_problem
+        if target is not None:
+            self.steps.selectRow(target)
+        self._on_step_selected()
+
+    def _on_step_selected(self) -> None:
+        sel = self.steps.selectionModel().selectedRows() if self.steps.rowCount() else []
+        if not sel or self._shown_job is None:
+            self._show_step_detail(None)
+            return
+        key = self.steps.item(sel[0].row(), S_TITLE).data(Qt.ItemDataRole.UserRole)
+        row = next((s for s in self.db.list_steps(self._shown_job) if s["key"] == key), None)
+        self._show_step_detail(row)
+
+    def _show_step_detail(self, st) -> None:
+        if st is None:
+            self.step_detail.setHtml("<i>Chọn một bước để xem chi tiết.</i>")
+            self._set_shot("")
+            return
+        icon, fg, _ = STEP_STYLE.get(st["status"], ("", QColor("#000"), None))
+        color = fg.name() if fg is not None else "#000"
+        html = (f"<h3 style='margin:0'>{icon} {st['title']}</h3>"
+                f"<p><b style='color:{color}'>{st['status']}</b> &nbsp; <span style='color:#888'>{st['updated_at']}</span></p>")
+        if st["detail"]:
+            html += f"<p>{_esc(st['detail'])}</p>"
+        if st["hint"]:
+            html += f"<p style='background:#fff8e1;padding:6px'><b>Cách xử lý:</b><br>{_esc(st['hint'])}</p>"
+        self.step_detail.setHtml(html)
+        self._set_shot(st["screenshot"])
+
+    def _set_shot(self, path: str) -> None:
+        self._shot_path = path if path and Path(path).exists() else ""
+        self.open_shot_btn.setEnabled(bool(self._shot_path))
+        if not self._shot_path:
+            self.shot_label.setPixmap(QPixmap())
+            self.shot_label.setText("Chưa có ảnh chụp cho bước này")
+            return
+        pix = QPixmap(self._shot_path)
+        w = max(200, self.shot_label.width() - 4)
+        h = max(150, self.shot_label.height() - 4)
+        self.shot_label.setPixmap(pix.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio,
+                                             Qt.TransformationMode.SmoothTransformation))
+
+    # ------------------------------------------------------------------ thao tác
+    def show_tab(self) -> None:
+        job = self._current_job()
+        if job is None:
+            return
+        fut = self.main.posting.show_tab(job)
+        try:
+            shown = fut.result(timeout=5)
+        except Exception:  # noqa: BLE001
+            shown = False
+        if not shown:
+            self.main.status("Tab của lượt này không còn mở.")
+
+    def retry(self) -> None:
+        ids = self.selected_ids()
+        if not ids:
+            return
+        created, skipped = self.main.posting.retry(ids)
+        msg = f"Đã tạo {created} lượt đăng mới"
+        if skipped:
+            msg += "\nBỏ qua: " + "; ".join(skipped)
+        if skipped:
+            QMessageBox.information(self, "Đăng lại", msg)
+        self.main.status(msg.replace("\n", " "), 10000)
 
     def cancel(self) -> None:
         ids = [i for i in self.selected_ids() if i in self.main.posting.active]
@@ -136,9 +399,17 @@ class HistoryTab(QWidget):
             self.main.posting.cancel(ids)
 
     def clear(self) -> None:
-        ok, _ = ask_yes_no(self, "Xóa lịch sử", "Xóa các lượt đăng đã xong/lỗi khỏi danh sách?\n"
+        ok, _ = ask_yes_no(self, "Xóa lịch sử", "Xóa các lượt đăng đã xong/lỗi khỏi danh sách (kèm ảnh chụp)?\n"
                                                 "(App sẽ không còn nhớ sản phẩm nào đã đăng lên shop nào.)")
         if ok:
-            self.db.clear_finished_jobs()
+            for path in self.db.clear_finished_jobs():
+                try:
+                    Path(path).unlink(missing_ok=True)
+                except OSError:
+                    pass
             self.refresh()
             self.main.products_tab.refresh_posted()
+
+
+def _esc(text: str) -> str:
+    return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br>")

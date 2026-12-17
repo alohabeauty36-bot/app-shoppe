@@ -702,28 +702,49 @@ class FieldFiller:
 
     @staticmethod
     async def _click_exact_in(loc, want: str) -> bool:
-        """Bấm phần tử có chữ đúng bằng want (không phân biệt hoa/thường; lần 2 bỏ qua dấu)."""
+        """Bấm phần tử có chữ đúng bằng want (không phân biệt hoa/thường; lần 2 bỏ qua dấu).
+
+        Danh sách của Shopee vẽ lại khi đang gõ tìm, nên đọc chữ một lượt rồi bấm ngay, chờ tối đa 3 giây;
+        lỡ danh sách đổi thì trả False để vòng ngoài thử lại.
+        """
         try:
-            n = await loc.count()
+            texts = await loc.all_inner_texts()
         except Exception:  # noqa: BLE001
             return False
         for same in (lambda t: _fold(t) == want, lambda t: _unaccent(t) == _unaccent(want)):
-            for i in range(n):
+            for i, text in enumerate(texts):
+                if not same(text):
+                    continue
                 el = loc.nth(i)
                 try:
-                    if await el.is_visible() and same(await el.inner_text()):
-                        await el.click()
+                    if await el.is_visible() and same(await el.inner_text(timeout=1000)):
+                        await el.click(timeout=3000)
                         return True
                 except Exception:  # noqa: BLE001
-                    continue
+                    return False
         return False
+
+    @staticmethod
+    async def type_text(box, value: str) -> None:
+        """Gõ chữ như người dùng: Shopee chỉ bật nút ✓ khi có phím gõ thật (gán chữ bằng lệnh thì không)."""
+        await box.click()
+        await box.fill("")
+        await box.press_sequentially(value, delay=15)
+        if _norm_text(await box.input_value()) != _norm_text(value):
+            await box.fill(value)
+
+    async def _nudge(self, box) -> None:
+        """Gõ thêm 1 dấu cách rồi xóa đi để Shopee nhận là có phím gõ."""
+        await box.press("End")
+        await box.press("Space")
+        await box.press("Backspace")
 
     async def _close_popper(self, item) -> None:
         spec = self.cfg["attribute"]
         if await self.page.locator(spec["popper_selector"]).count() == 0:
             return
         try:  # bấm ra ngoài (vào tên ô) để đóng; không dùng Esc
-            await item.locator(spec["title_selector"]).first.click()
+            await item.locator(spec["title_selector"]).first.click(timeout=3000)
         except Exception:  # noqa: BLE001
             pass
         await asyncio.sleep(0.4)
@@ -764,14 +785,17 @@ class FieldFiller:
             if typed_at is None:
                 search = popper.locator(spec["search_selector"])
                 if await search.count() and await search.first.is_visible():
-                    await search.first.fill(value)
+                    await self.type_text(search.first, value)
                     typed_at = loop.time()
+                    await asyncio.sleep(0.8)  # chờ Shopee lọc xong danh sách
             if await self._click_exact_in(popper.locator(spec["option_selector"]), want):
                 if await self._attr_has(item, want, before):
                     await self._close_popper(item)
                     return "ok", f"Đã chọn \"{value}\" trong danh sách"
                 break
-            if allow_add and typed_at is not None and loop.time() - typed_at > 2.5:
+            if allow_add and typed_at is not None and (
+                    loop.time() - typed_at > 2.5
+                    or await popper.get_by_text("Không có kết quả", exact=False).count()):
                 break  # không có trong danh sách -> thêm giá trị mới
             await asyncio.sleep(0.5)
         # 3) "+ Thêm thuộc tính mới": gõ giá trị rồi bấm ✓.
@@ -785,12 +809,18 @@ class FieldFiller:
                         break
                     await asyncio.sleep(0.3)
                 if await box.count():
-                    await box.first.fill(value[:80])
+                    # Ô "Nhập vào" luôn trống (không lấy chữ đã gõ tìm): gõ giá trị từ phần mềm rồi bấm ✓.
+                    await self.type_text(box.first, value[:80])
                     confirm = popper.locator(spec["add_confirm_selector"]).first
-                    for _ in range(10):
+                    for attempt in range(15):
                         if await self.is_clickable(confirm):
                             break
+                        if attempt in (3, 8):
+                            await self._nudge(box.first)
                         await asyncio.sleep(0.3)
+                    if not await self.is_clickable(confirm):
+                        await self._close_popper(item)
+                        return "missing", f"Đã gõ \"{value}\" nhưng nút ✓ của Shopee vẫn mờ"
                     await confirm.click()
                     if await self._attr_has(item, want, before) or (
                             await self._click_exact_in(popper.locator(spec["option_selector"]), want)

@@ -224,3 +224,18 @@ def test_detail_attribute_from_list_and_brand_fallback(tmp_path):
     assert steps["shelf_life"][0] == STEP_OK and "danh sách" in steps["shelf_life"][1], steps["shelf_life"]
     assert steps["origin"][0] == STEP_SKIP
     assert saved["attrs"]["Hạn sử dụng"] == ["24 tháng"] and saved["attrs"]["Xuất xứ"] == []
+
+
+def test_add_new_value_needs_real_key_press(tmp_path):
+    # Như Shopee thật: nút ✓ chỉ sáng khi có phím gõ; app gõ giá trị từ phần mềm rồi bấm ✓.
+    attributes = {"Tên tổ chức chịu trách nhiệm sản xuất": "Công ty TNHH Mộc Tâm",
+                  "Địa chỉ tổ chức chịu trách nhiệm sản xuất": "Số 1 đường ABC, TP. Hồ Chí Minh",
+                  "Hạn sử dụng": "18 tháng"}
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?confirm_needs_key=1", auto_save=False, user_saves=True, attributes=attributes))
+    for key in ("maker_name", "maker_address", "shelf_life"):
+        assert steps[key][0] == STEP_OK and "thêm giá trị mới" in steps[key][1], (key, steps[key])
+    a = saved["attrs"]
+    assert a["Tên tổ chức chịu trách nhiệm sản xuất"] == ["Công ty TNHH Mộc Tâm"]
+    assert a["Địa chỉ tổ chức chịu trách nhiệm sản xuất"] == ["Số 1 đường ABC, TP. Hồ Chí Minh"]
+    assert a["Hạn sử dụng"] == ["18 tháng"]

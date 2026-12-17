@@ -128,7 +128,7 @@
     const opts = el('div', 'eds-select__options'); menu.appendChild(filt); menu.appendChild(opts);
     const renderOpts = () => { const q = search.value.trim().toLowerCase(); opts.innerHTML = '';
       const list = a.options.filter(o => q.length < (a.brand ? 2 : 1) || o.toLowerCase().includes(q));
-      if (!list.length && !a.options.length) opts.appendChild(el('div', 'empty', 'Đang cập nhật'));
+      if (!list.length) opts.appendChild(el('div', 'empty', a.options.length ? 'Không có kết quả' : 'Đang cập nhật'));
       list.forEach(o => { const d = el('div', 'eds-option', o); d.addEventListener('click', () => pick(o)); opts.appendChild(d); }); };
     if (a.add) {
       const add = el('div', 'eds-option-add'); const txt = el('div', 'eds-option-add__text'); txt.appendChild(el('span', 'label', 'Thêm thuộc tính mới'));
@@ -137,7 +137,9 @@
         add.innerHTML = ''; const box = el('div', 'eds-option-add__input'); const inp = el('input', 'eds-input__input'); inp.placeholder = 'Nhập vào'; inp.maxLength = 80;
         const ok = el('button', 'eds-button eds-option-add__add-confirm-icon icon eds-button--disabled', '✓'); ok.disabled = true;
         const no = el('button', 'eds-button eds-option-add__add-close-icon icon', '✗');
-        inp.addEventListener('input', () => { ok.disabled = !inp.value.trim(); ok.classList.toggle('eds-button--disabled', ok.disabled); });
+        const upd = () => { ok.disabled = !inp.value.trim(); ok.classList.toggle('eds-button--disabled', ok.disabled); };
+        // Shopee thật: chỉ phím gõ mới bật ✓ (?confirm_needs_key=1 để mô phỏng).
+        inp.addEventListener(params.has('confirm_needs_key') ? 'keyup' : 'input', upd);
         ok.addEventListener('click', () => { const v = inp.value.trim(); a.options.unshift(v); pick(v); renderOpts(); add.innerHTML = ''; add.appendChild(txt); });
         box.appendChild(inp); box.appendChild(ok); box.appendChild(no); add.appendChild(box);
       });

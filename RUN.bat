@@ -71,7 +71,7 @@ copy /y "requirements.txt" "%STAMP%" >nul
 :ready
 if /i "%~1"=="--setup-only" goto setup_done
 if /i "%~1"=="--console" goto run_console
-start "" "%PYW%" "%~dp0run.py"
+start "" "%PYW%" "%~dp0run.py" %*
 exit /b 0
 
 :run_console

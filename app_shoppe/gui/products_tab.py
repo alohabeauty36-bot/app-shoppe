@@ -7,20 +7,18 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
-    QLabel,
     QLineEdit,
     QMenu,
     QMessageBox,
     QTableWidget,
     QTableWidgetItem,
-    QToolBar,
     QVBoxLayout,
     QWidget,
 )
@@ -30,14 +28,13 @@ from .. import products as prod
 from ..shopee_poster import config_path, load_config
 from .dialogs import ask_yes_no
 from .posting import PostRequest
+from . import theme
 from .product_dialogs import PostDialog, ProductDialog
+from .widgets import ActionBar, EmptyState, StatsBar
 
 COLUMNS = ["ID", "Tên sản phẩm", "Quy cách", "Ảnh ĐD/khác", "Cân nặng", "Kích thước (cm)", "Giá", "Kho", "SKU",
            "Kiểm tra", "Đã đăng"]
 (C_ID, C_NAME, C_PACK, C_IMG, C_WEIGHT, C_SIZE, C_PRICE, C_STOCK, C_SKU, C_CHECK, C_POSTED) = range(len(COLUMNS))
-RED = QColor("#c62828")
-ORANGE = QColor("#e65100")
-GREEN = QColor("#2e7d32")
 
 
 def _open_path(path: Path) -> None:
@@ -57,44 +54,41 @@ class ProductsTab(QWidget):
         self.db = main.db
         self.products: dict[int, prod.Product] = {}
 
-        tb = QToolBar()
-        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-
-        def act(text, slot, tip=None):
-            a = QAction(text, self)
-            a.triggered.connect(slot)
-            if tip:
-                a.setToolTip(tip)
-            tb.addAction(a)
-            return a
-
-        act("📥 Nhập Excel", self.import_excel, "Thêm sản phẩm từ file .xlsx")
-        act("File Excel mẫu", self.save_template)
+        tb = ActionBar(self)
+        tb.add("Nhập Excel", self.import_excel, "import", "Thêm sản phẩm từ file .xlsx", primary=True)
         tb.addSeparator()
-        act("➕ Thêm", self.add_product)
-        self.act_edit = act("✏️ Sửa", self.edit_product)
-        self.act_delete = act("🗑 Xóa", self.delete_products)
-        act("🔄 Kiểm tra lại", self.refresh, "Đọc lại thư mục ảnh và kiểm tra dữ liệu")
-        self.act_folder = act("📁 Thư mục ảnh", self.open_image_folder)
-        self.act_preview = act("🖼 Xem thử ảnh", self.preview_images,
-                               "Xem 9 ảnh sẽ đăng: cắt 1:1, gắn khung của shop, chọn ngẫu nhiên")
+        tb.add("Thêm", self.add_product, "plus", "Thêm một sản phẩm bằng tay")
+        self.act_edit = tb.add("Sửa", self.edit_product, "edit")
+        self.act_delete = tb.add("Xóa", self.delete_products, "trash")
+        tb.add("Kiểm tra lại", self.refresh, "refresh", "Đọc lại thư mục ảnh và kiểm tra dữ liệu")
         tb.addSeparator()
-        self.act_post = act("🚀 Đăng lên shop...", self.post_selected, "Đăng các sản phẩm đang chọn")
+        self.act_folder = tb.add("Thư mục ảnh", self.open_image_folder, "folder")
+        self.act_preview = tb.add("Xem thử ảnh", self.preview_images, "image",
+                                  "Xem 9 ảnh sẽ đăng: cắt 1:1, gắn khung của shop, chọn ngẫu nhiên")
         tb.addSeparator()
-        act("Chụp cấu trúc trang", self.diagnose,
-            "Lưu ảnh chụp và cấu trúc trang Shopee đang mở, để chỉnh lại cách điền khi Shopee đổi giao diện")
-        act("File cấu hình form", self.open_config)
+        self.act_post = tb.add("Đăng lên shop...", self.post_selected, "send", "Đăng các sản phẩm đang chọn",
+                               primary=True)
         tb.addSeparator()
-        act("🎓 Học từ extension", self.learn_from_extension,
-            "Nhập file ghi thao tác từ extension Chrome để app điền form giống cách bạn làm")
-        act("Thư mục extension", self.open_extension_folder,
-            "Mở thư mục extension để cài vào Chrome (chrome://extensions → Tải tiện ích đã giải nén)")
+        tools = [
+            tb.make("Lưu file Excel mẫu...", self.save_template, "file", "Lưu file Excel mẫu để điền sản phẩm"),
+            None,
+            tb.make("Chụp cấu trúc trang", self.diagnose, "camera",
+                    "Lưu ảnh chụp và cấu trúc trang Shopee đang mở, để chỉnh lại cách điền khi Shopee đổi giao diện"),
+            tb.make("File cấu hình form", self.open_config, "code"),
+            None,
+            tb.make("Học từ extension", self.learn_from_extension, "learn",
+                    "Nhập file ghi thao tác từ extension Chrome để app điền form giống cách bạn làm"),
+            tb.make("Thư mục extension", self.open_extension_folder, "plug",
+                    "Mở thư mục extension để cài vào Chrome (chrome://extensions → Tải tiện ích đã giải nén)"),
+        ]
+        tb.add_menu("Công cụ", "tools", tools, "Công cụ khi Shopee đổi giao diện, extension học thao tác")
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Tìm sản phẩm...")
+        self.search.setPlaceholderText("Tìm theo tên, SKU, quy cách...")
         self.search.setClearButtonEnabled(True)
+        self.search.addAction(theme.icon("search", theme.MUTED), QLineEdit.ActionPosition.LeadingPosition)
         self.search.textChanged.connect(self.apply_filter)
-        self.summary = QLabel()
+        self.summary = StatsBar()
         top = QHBoxLayout()
         top.addWidget(self.search, 1)
         top.addWidget(self.summary)
@@ -106,12 +100,18 @@ class ProductsTab(QWidget):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(36)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
         self.table.setSortingEnabled(True)
+        self.table.setItemDelegateForColumn(C_CHECK, theme.PillDelegate(self.table))
         header = self.table.horizontalHeader()
+        header.setHighlightSections(False)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
         header.setSortIndicator(C_ID, Qt.SortOrder.AscendingOrder)
-        for col, w in ((C_ID, 50), (C_NAME, 300), (C_PACK, 120), (C_IMG, 85), (C_WEIGHT, 70), (C_SIZE, 100),
+        for col, w in ((C_ID, 50), (C_NAME, 300), (C_PACK, 120), (C_IMG, 100), (C_WEIGHT, 84), (C_SIZE, 120),
                        (C_PRICE, 90), (C_STOCK, 60), (C_SKU, 100), (C_CHECK, 200)):
             self.table.setColumnWidth(col, w)
         self.table.doubleClicked.connect(lambda _: self.edit_product())
@@ -119,7 +119,13 @@ class ProductsTab(QWidget):
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
 
+        self.empty = EmptyState(self.table, "box", "Chưa có sản phẩm",
+                                "Bấm Nhập Excel để thêm nhiều sản phẩm cùng lúc. Chưa có file? "
+                                "Vào Công cụ → Lưu file Excel mẫu để lấy mẫu có sẵn các cột.",
+                                "Nhập Excel", self.import_excel)
+
         layout = QVBoxLayout(self)
+        layout.setSpacing(10)
         layout.addWidget(tb)
         layout.addLayout(top)
         layout.addWidget(self.table)
@@ -134,9 +140,13 @@ class ProductsTab(QWidget):
     # ------------------------------------------------------------------ bảng
     def _menu(self, pos) -> None:
         menu = QMenu(self)
-        for text, slot in (("🚀 Đăng lên shop...", self.post_selected), ("✏️ Sửa", self.edit_product),
-                           ("📁 Thư mục ảnh", self.open_image_folder), ("🗑 Xóa", self.delete_products)):
-            menu.addAction(text, slot)
+        if not self.selected_ids():
+            return
+        for a in (self.act_post, self.act_preview, None, self.act_edit, self.act_folder, None, self.act_delete):
+            if a is None:
+                menu.addSeparator()
+            else:
+                menu.addAction(a)
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def selected_ids(self) -> list[int]:
@@ -187,13 +197,13 @@ class ProductsTab(QWidget):
             }
             if errors:
                 check = it("✖ " + errors[0] + (f" (+{len(errors) - 1})" if len(errors) > 1 else ""))
-                check.setForeground(QBrush(RED))
+                theme.set_pill(check, "danger")
             elif warns:
                 check = it(f"⚠ {len(warns)} lưu ý")
-                check.setForeground(QBrush(ORANGE))
+                theme.set_pill(check, "warning")
             else:
                 check = it("✔ Sẵn sàng")
-                check.setForeground(QBrush(GREEN))
+                theme.set_pill(check, "success")
             tip = []
             if errors:
                 tip += ["Lỗi:"] + [f"- {e}" for e in errors]
@@ -206,7 +216,9 @@ class ProductsTab(QWidget):
                 self.table.setItem(row, col, item)
         self.table.setSortingEnabled(True)
         self.apply_filter()
-        self.summary.setText(f"{len(self.products)} sản phẩm" + (f" | {n_err} đang lỗi" if n_err else ""))
+        self.summary.set_stats([("sản phẩm", len(self.products), None)]
+                               + ([("đang lỗi", n_err, "danger")] if n_err else []))
+        self.empty.set_shown(not self.products)
         self._update_actions()
 
     def refresh_posted(self) -> None:

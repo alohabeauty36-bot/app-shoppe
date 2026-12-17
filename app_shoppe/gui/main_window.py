@@ -9,9 +9,10 @@ import sys
 from concurrent.futures import Future, ThreadPoolExecutor
 
 from PySide6.QtCore import QItemSelectionModel, QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QKeySequence
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -23,18 +24,18 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QTableWidget,
     QTableWidgetItem,
-    QTabWidget,
-    QToolBar,
     QVBoxLayout,
     QWidget,
 )
 
-from .. import APP_NAME, __version__, csv_io, paths
+from .. import APP_NAME, __version__, csv_io, paths, updater
 from ..backup import backup
 from ..browser import CHANNEL_LABELS, BrowserError, BrowserManager
 from ..db import Database, Profile, duplicate_ip_ids, find_duplicate_proxies
 from ..proxy import ProxyCheckResult, check_proxy
+from . import theme
 from .dialogs import ProfileDialog, SettingsDialog, ask_yes_no
+from .widgets import ActionBar, EmptyState, SideNav, StatsBar
 
 log = logging.getLogger(__name__)
 
@@ -44,10 +45,9 @@ COLUMNS = ["ID", "Tên shop", "Nhóm", "Nhân viên", "Proxy", "Kiểm tra", "IP
  C_LATENCY, C_BROWSER, C_LAST, C_NOTE) = range(len(COLUMNS))
 
 ALL = "__all__"
-GREEN = QColor("#2e7d32")
-RED = QColor("#c62828")
-ORANGE_BG = QColor("#ffe0b2")
-OPEN_BG = QColor("#e8f5e9")
+ORANGE_BG = QColor("#FFE8D6")
+OPEN_BG = QColor("#F0FBF3")
+UPDATE_CHECK_MS = 6 * 3600 * 1000  # tự kiểm tra lại mỗi 6 giờ khi app mở lâu
 
 
 class _Signals(QObject):
@@ -59,9 +59,11 @@ class _Signals(QObject):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, db: Database):
+    def __init__(self, db: Database, after_update: bool = False):
         super().__init__()
         self.db = db
+        self._force_quit = False
+        self.update_info: updater.UpdateInfo | None = None
         self.signals = _Signals()
         self.signals.check_done.connect(self._on_check_done)
         self.signals.opened.connect(self._on_opened)
@@ -86,58 +88,59 @@ class MainWindow(QMainWindow):
         self.refresh_timer.setInterval(150)
         self.refresh_timer.timeout.connect(self.refresh_table)
 
-        self.setWindowTitle(f"{APP_NAME} {__version__} - Quản lý profile Shopee")
-        self.resize(1280, 720)
+        self.setWindowTitle(f"{APP_NAME} {__version__} - Quản lý đa shop Shopee")
+        self.setWindowIcon(theme.app_icon())
+        self.resize(1360, 780)
+        self.setMinimumSize(1000, 600)
         self._build_ui()
         self.reload()
 
+        # Cập nhật: dọn file tải về của lần trước, tự kiểm tra bản mới sau khi app mở.
+        QTimer.singleShot(0, self._cleanup_update_files)
+        self.update_timer = QTimer(self)
+        self.update_timer.setInterval(UPDATE_CHECK_MS)
+        self.update_timer.timeout.connect(self._auto_check_update)
+        self.update_timer.start()
+        QTimer.singleShot(4000, self._auto_check_update)
+        if after_update:
+            from .update_dialog import show_after_update
+            QTimer.singleShot(400, lambda: show_after_update(self))
+        elif sys.platform == "win32" and self.db.get_setting("shortcut_offered") != "1":
+            QTimer.singleShot(1500, self._offer_desktop_shortcut)
+
     # ================================================================== UI
     def _build_ui(self) -> None:
-        tb = QToolBar("Thao tác")
-        tb.setMovable(False)
-        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-
-        def act(text, slot, shortcut=None, tip=None):
-            a = QAction(text, self)
-            a.triggered.connect(slot)
-            if shortcut:
-                a.setShortcut(QKeySequence(shortcut))
-            if tip:
-                a.setToolTip(tip)
-            return a
-
-        self.act_add = act("➕ Thêm", self.add_profile, "Ctrl+N")
-        self.act_edit = act("✏️ Sửa", self.edit_profile, "F2")
-        self.act_delete = act("🗑 Xóa", self.delete_profiles, "Delete")
-        self.act_open = act("▶ Mở", self.open_selected, "Ctrl+O", "Mở trình duyệt cho các profile đang chọn")
-        self.act_close = act("■ Đóng", self.close_selected, None, "Đóng trình duyệt của các profile đang chọn")
-        self.act_close_all = act("Đóng tất cả", self.close_all)
-        self.act_check = act("🔍 Kiểm tra proxy", self.check_selected, "F5",
-                             "Kiểm tra proxy của các dòng đang chọn (không chọn = tất cả)")
-        self.act_import = act("Nhập CSV", self.import_csv)
-        self.act_export = act("Xuất CSV", self.export_csv)
-        self.act_template = act("File CSV mẫu", self.save_template)
-        self.act_backup = act("Sao lưu", self.backup_profiles)
-        self.act_folder = act("📁 Thư mục", self.open_folder, None, "Mở thư mục dữ liệu của profile")
-        self.act_settings = act("⚙ Cài đặt", self.open_settings)
-
-        for a in (self.act_add, self.act_edit, self.act_delete):
-            tb.addAction(a)
+        profile_page = QWidget()
+        tb = ActionBar(profile_page)
+        self.act_add = tb.add("Thêm profile", self.add_profile, "plus", "Thêm profile / shop mới", "Ctrl+N",
+                              primary=True)
+        self.act_edit = tb.add("Sửa", self.edit_profile, "edit", None, "F2")
+        self.act_delete = tb.add("Xóa", self.delete_profiles, "trash", None, "Delete")
         tb.addSeparator()
-        for a in (self.act_open, self.act_close, self.act_close_all):
-            tb.addAction(a)
+        self.act_open = tb.add("Mở", self.open_selected, "play",
+                               "Mở trình duyệt cho các profile đang chọn", "Ctrl+O")
+        self.act_close = tb.add("Đóng", self.close_selected, "stop", "Đóng trình duyệt của các profile đang chọn")
+        self.act_close_all = tb.add("Đóng tất cả", self.close_all, "close_all", "Đóng mọi trình duyệt đang mở")
         tb.addSeparator()
-        tb.addAction(self.act_check)
+        self.act_check = tb.add("Kiểm tra proxy", self.check_selected, "shield",
+                                "Kiểm tra proxy của các dòng đang chọn (không chọn = tất cả)", "F5")
         tb.addSeparator()
-        for a in (self.act_import, self.act_export, self.act_template, self.act_backup, self.act_folder):
-            tb.addAction(a)
-        tb.addSeparator()
-        tb.addAction(self.act_settings)
+        self.act_import = tb.make("Nhập CSV...", self.import_csv, "import")
+        self.act_export = tb.make("Xuất CSV...", self.export_csv, "export")
+        self.act_template = tb.make("Lưu file CSV mẫu...", self.save_template, "file")
+        self.act_backup = tb.make("Sao lưu ra file .zip...", self.backup_profiles, "archive",
+                                  "Sao lưu database và thư mục profile ra file .zip")
+        self.act_folder = tb.make("Mở thư mục profile", self.open_folder, "folder",
+                                  "Mở thư mục dữ liệu trình duyệt của profile đang chọn")
+        tb.add_menu("Dữ liệu", "archive", [self.act_import, self.act_export, self.act_template, None,
+                                           self.act_backup, self.act_folder],
+                    "Nhập / xuất danh sách profile (CSV mở được bằng Excel), sao lưu, mở thư mục")
 
         # ----- bộ lọc
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Tìm theo tên shop, nhóm, nhân viên, proxy, IP, ghi chú...")
         self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.addAction(theme.icon("search", theme.MUTED), QLineEdit.ActionPosition.LeadingPosition)
         self.search_edit.textChanged.connect(self.apply_filter)
         self.group_filter = QComboBox()
         self.staff_filter = QComboBox()
@@ -148,13 +151,15 @@ class MainWindow(QMainWindow):
             self.status_filter.addItem(label, key)
         for combo in (self.group_filter, self.staff_filter, self.status_filter):
             combo.currentIndexChanged.connect(self.apply_filter)
-            combo.setMinimumWidth(140)
+            combo.setMinimumWidth(150)
 
         filters = QHBoxLayout()
+        filters.setSpacing(8)
         filters.addWidget(self.search_edit, 1)
-        filters.addWidget(QLabel("Nhóm:"))
+        filters.addSpacing(6)
+        filters.addWidget(QLabel("Nhóm"))
         filters.addWidget(self.group_filter)
-        filters.addWidget(QLabel("Nhân viên:"))
+        filters.addWidget(QLabel("Nhân viên"))
         filters.addWidget(self.staff_filter)
         filters.addWidget(self.status_filter)
 
@@ -166,22 +171,35 @@ class MainWindow(QMainWindow):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(36)
+        self.table.setShowGrid(False)
+        self.table.setWordWrap(False)
         self.table.setSortingEnabled(True)
+        self.pill_delegate = theme.PillDelegate(self.table)
+        for col in (C_CHECK, C_BROWSER):
+            self.table.setItemDelegateForColumn(col, self.pill_delegate)
         header = self.table.horizontalHeader()
+        header.setHighlightSections(False)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
         header.setSortIndicator(C_ID, Qt.SortOrder.AscendingOrder)
-        for col, width in ((C_ID, 50), (C_NAME, 200), (C_GROUP, 110), (C_STAFF, 100), (C_PROXY, 190),
-                           (C_CHECK, 130), (C_IP, 120), (C_COUNTRY, 70), (C_LATENCY, 70),
-                           (C_BROWSER, 110), (C_LAST, 140)):
+        for col, width in ((C_ID, 56), (C_NAME, 210), (C_GROUP, 110), (C_STAFF, 100), (C_PROXY, 190),
+                           (C_CHECK, 130), (C_IP, 120), (C_COUNTRY, 76), (C_LATENCY, 76),
+                           (C_BROWSER, 120), (C_LAST, 140)):
             self.table.setColumnWidth(col, width)
         self.table.doubleClicked.connect(lambda _: self.open_selected())
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
         self.table.itemSelectionChanged.connect(self._update_actions)
 
-        profile_page = QWidget()
+        self.empty = EmptyState(self.table, "users", "Chưa có profile nào",
+                                "Mỗi profile là một tài khoản Shopee với trình duyệt và proxy riêng. "
+                                "Thêm từng profile hoặc nhập cả danh sách từ file CSV.",
+                                "Thêm profile đầu tiên", self.add_profile)
+
         layout = QVBoxLayout(profile_page)
+        layout.setSpacing(10)
         layout.addWidget(tb)
         layout.addLayout(filters)
         layout.addWidget(self.table)
@@ -193,16 +211,25 @@ class MainWindow(QMainWindow):
         self.posting = PostingController(self)
         self.products_tab = ProductsTab(self)
         self.history_tab = HistoryTab(self)
-        self.tabs = QTabWidget()
-        self.tabs.addTab(profile_page, "Profile / Shop")
-        self.tabs.addTab(self.products_tab, "Sản phẩm")
-        self.tabs.addTab(self.history_tab, HistoryTab.TAB_TITLE)
+        self.stats = StatsBar()
+        self.tabs = SideNav(APP_NAME, "Quản lý đa shop Shopee")
+        self.tabs.addTab(profile_page, "Profile / Shop", "store",
+                         "Mỗi shop một trình duyệt riêng, mỗi trình duyệt một proxy", self.stats)
+        self.tabs.addTab(self.products_tab, "Sản phẩm", "box",
+                         "Nhập sản phẩm từ Excel, kiểm tra và đăng lên nhiều shop")
+        self.tabs.addTab(self.history_tab, HistoryTab.TAB_TITLE, "activity",
+                         "Từng bước của mỗi lượt đăng, lỗi và việc cần bạn xử lý")
+        self.btn_update = self.tabs.add_system_button("Cập nhật", "update", self.open_update)
+        self.btn_update.setToolTip("Kiểm tra và cài bản mới")
+        self.tabs.add_system_button("Cài đặt", "settings", self.open_settings)
+        self.tabs.add_system_button("Giới thiệu", "info", self.open_about)
+        self.tabs.version_label.setText(f"Phiên bản {__version__}")
         self.setCentralWidget(self.tabs)
-
-        self.summary_label = QLabel()
-        self.statusBar().addPermanentWidget(self.summary_label)
+        self.statusBar().setSizeGripEnabled(False)
 
     def _context_menu(self, pos) -> None:
+        if not self.selected_ids():
+            return
         menu = QMenu(self)
         for a in (self.act_open, self.act_close, None, self.act_check, None,
                   self.act_edit, self.act_delete, None, self.act_folder):
@@ -298,21 +325,24 @@ class MainWindow(QMainWindow):
         # Cột kiểm tra proxy
         if p.id in self.checking:
             check = item("Đang kiểm tra...")
+            theme.set_pill(check, "info")
         elif p.proxy_error:
             check = item("Lỗi mật khẩu")
-            check.setForeground(QBrush(RED))
+            theme.set_pill(check, "danger")
             check.setToolTip(p.proxy_error)
         elif p.proxy is None:
-            check = item("")
+            check = item("Không proxy")
+            theme.set_pill(check, "neutral")
         elif p.check_ok is None:
             check = item("Chưa kiểm tra")
+            theme.set_pill(check, "neutral")
         elif p.check_ok:
             check = item("✔ Sống")
-            check.setForeground(QBrush(GREEN))
+            theme.set_pill(check, "success")
             check.setToolTip(f"Kiểm tra lúc {p.check_at}")
         else:
             check = item("✖ Lỗi")
-            check.setForeground(QBrush(RED))
+            theme.set_pill(check, "danger")
             check.setToolTip(f"{p.check_error}\nKiểm tra lúc {p.check_at}")
         cells[C_CHECK] = check
 
@@ -320,17 +350,20 @@ class MainWindow(QMainWindow):
         is_open = self.browser.is_open(p.id)
         if is_open:
             browser = item("● Đang mở")
-            browser.setForeground(QBrush(GREEN))
-            font = QFont()
-            font.setBold(True)
-            browser.setFont(font)
+            theme.set_pill(browser, "success")
         elif p.id in self.preparing or self.browser.is_busy(p.id):
             browser = item("Đang mở...")
+            theme.set_pill(browser, "info")
         elif p.id in self.open_queue:
             browser = item("Chờ mở")
+            theme.set_pill(browser, "warning")
         else:
             browser = item("Đóng")
+            browser.setForeground(QBrush(QColor(theme.MUTED)))
         cells[C_BROWSER] = browser
+        name_font = QFont()
+        name_font.setWeight(QFont.Weight.DemiBold)
+        cells[C_NAME].setFont(name_font)
 
         if dup_proxy:
             cells[C_PROXY].setBackground(QBrush(ORANGE_BG))
@@ -383,10 +416,12 @@ class MainWindow(QMainWindow):
         ok = sum(1 for p in ps if p.check_ok is True)
         fail = sum(1 for p in ps if p.check_ok is False)
         dup = len(self._dups)
-        self.summary_label.setText(
-            f"Tổng: {total}  |  Đang mở: {opened}  |  Proxy sống: {ok}  |  Proxy lỗi: {fail}"
-            + (f"  |  ⚠ Trùng proxy/IP: {dup}" if dup else "")
-        )
+        stats = [("profile", total, None), ("đang mở", opened, "success"), ("proxy sống", ok, "success"),
+                 ("proxy lỗi", fail, "danger" if fail else None)]
+        if dup:
+            stats.append(("trùng proxy/IP", dup, "warning"))
+        self.stats.set_stats(stats)
+        self.empty.set_shown(total == 0)
 
     def _update_actions(self) -> None:
         n = len(self.selected_ids())
@@ -726,16 +761,95 @@ class MainWindow(QMainWindow):
                 old.shutdown(wait=False)
             self.status("Đã lưu cài đặt")
 
+    # ================================================================== cập nhật / giới thiệu
+    def _cleanup_update_files(self) -> None:
+        try:
+            updater.cleanup_downloads()
+        except OSError:
+            log.debug("Không dọn được thư mục cập nhật", exc_info=True)
+
+    def _offer_desktop_shortcut(self) -> None:
+        """Lần đầu mở app: hỏi một lần có tạo lối tắt ngoài Desktop không."""
+        self.db.set_setting("shortcut_offered", "1")
+        ok, _ = ask_yes_no(self, "Lối tắt ngoài Desktop",
+                           "Tạo biểu tượng App Shoppe ngoài màn hình Desktop để lần sau bấm đúp là mở?\n\n"
+                           "(Làm lại bất cứ lúc nào ở Giới thiệu → Tạo lối tắt ngoài Desktop.)")
+        if not ok:
+            return
+        from ..shortcut import create_desktop_shortcut
+
+        try:
+            create_desktop_shortcut()
+            self.status("Đã tạo lối tắt App Shoppe ngoài Desktop.")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Không tạo được lối tắt: %s", exc)
+            self.status(f"Không tạo được lối tắt: {exc}", 15000)
+
+    def _auto_check_update(self) -> None:
+        if self.db.get_setting("auto_check_update") == "0":
+            return
+        from .update_dialog import check_async
+
+        check_async(self.set_update_info, lambda msg: log.info("Tự kiểm tra cập nhật: %s", msg))
+
+    def set_update_info(self, info: updater.UpdateInfo) -> None:
+        was_known = self.update_info is not None and self.update_info.available
+        self.update_info = info
+        self.btn_update.set_dot(info.available)
+        if info.available:
+            self.btn_update.setText("Có bản mới")
+            self.btn_update.setToolTip(f"Có bản mới {info.latest_label}. Bấm để cập nhật.")
+            if not was_known:
+                self.status(f"Đã có bản mới {info.latest_label}: bấm \"Có bản mới\" ở cột trái để cập nhật.",
+                            20000)
+        else:
+            self.btn_update.setText("Cập nhật")
+            self.btn_update.setToolTip("Bạn đang dùng bản mới nhất")
+
+    def open_update(self) -> None:
+        from .update_dialog import UpdateDialog
+
+        info = self.update_info if self.update_info and self.update_info.available else None
+        UpdateDialog(self, info).exec()
+
+    def open_about(self) -> None:
+        from .update_dialog import AboutDialog
+
+        AboutDialog(self).exec()
+
+    def prepare_for_update(self) -> bool:
+        """Hỏi trước khi cập nhật. App sẽ thoát và mở lại nên phải đóng trình duyệt."""
+        active_jobs = self.posting.active_count()
+        if active_jobs:
+            QMessageBox.warning(self, "Đang đăng sản phẩm",
+                                f"Còn {active_jobs} lượt đăng sản phẩm chưa xong.\n"
+                                "Hãy chờ xong hoặc hủy các lượt đó rồi cập nhật.")
+            return False
+        opened = self.browser.open_ids()
+        text = "App sẽ tải bản mới, cài đặt rồi tự khởi động lại.\n" \
+               "Dữ liệu, profile và đăng nhập Shopee được giữ nguyên."
+        if opened:
+            text += f"\n\n{len(opened)} trình duyệt đang mở sẽ được đóng khi app khởi động lại."
+        ok, _ = ask_yes_no(self, "Cập nhật phần mềm", text + "\n\nTiếp tục?")
+        return ok
+
+    def force_quit(self) -> None:
+        """Thoát không hỏi (dùng khi cập nhật xong để app mở lại)."""
+        self._force_quit = True
+        self.close()
+        QApplication.instance().quit()
+
     def closeEvent(self, event) -> None:  # noqa: N802
         opened = self.browser.open_ids()
         active_jobs = self.posting.active_count()
-        if opened or active_jobs:
+        if (opened or active_jobs) and not self._force_quit:
             extra = f"\nCòn {active_jobs} lượt đăng sản phẩm chưa xong." if active_jobs else ""
             ok, _ = ask_yes_no(self, "Thoát", f"Đang mở {len(opened)} trình duyệt.{extra}\nĐóng tất cả và thoát?")
             if not ok:
                 event.ignore()
                 return
         self.open_timer.stop()
+        self.update_timer.stop()
         self.open_queue.clear()
         self.statusBar().showMessage("Đang đóng trình duyệt...")
         self.setCursor(Qt.CursorShape.WaitCursor)

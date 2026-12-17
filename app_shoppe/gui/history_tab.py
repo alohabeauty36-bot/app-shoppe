@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QPixmap
+from PySide6.QtGui import QBrush, QColor, QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTextBrowser,
-    QToolBar,
     QVBoxLayout,
     QWidget,
 )
@@ -45,7 +44,9 @@ from ..db import (
     STEP_WAIT,
     STEP_WARN,
 )
+from . import theme
 from .dialogs import ask_yes_no
+from .widgets import ActionBar, StatsBar
 
 JOB_COLUMNS = ["ID", "Cập nhật", "Shop", "Sản phẩm", "Trạng thái", "Cần xử lý", "Ghi chú"]
 J_ID, J_TIME, J_SHOP, J_PRODUCT, J_STATUS, J_PROBLEMS, J_MSG = range(len(JOB_COLUMNS))
@@ -69,6 +70,18 @@ STEP_STYLE = {  # biểu tượng, màu chữ, màu nền
     STEP_SKIP: ("–", QColor("#9e9e9e"), None),
 }
 ATTENTION_JOBS = (JOB_NEED_CATEGORY, JOB_FILLED)
+JOB_PILLS = {JOB_SAVED: "success", JOB_ERROR: "danger", JOB_CLOSED: "brown", JOB_NEED_CATEGORY: "warning",
+             JOB_FILLED: "info"}
+STEP_PILLS = {STEP_PENDING: "neutral", STEP_RUNNING: "info", STEP_OK: "success", STEP_WARN: "warning",
+              STEP_ERROR: "danger", STEP_WAIT: "purple", STEP_SKIP: "neutral"}
+
+
+def _style_table(table) -> None:
+    table.verticalHeader().setDefaultSectionSize(34)
+    table.setShowGrid(False)
+    h = table.horizontalHeader()
+    h.setHighlightSections(False)
+    h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
 
 def _open_path(path: Path) -> None:
@@ -89,23 +102,14 @@ class HistoryTab(QWidget):
         self._shot_path: str = ""
 
         # ---------------- thanh công cụ
-        tb = QToolBar()
-        tb.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-
-        def act(text, slot, tip=None):
-            a = QAction(text, self)
-            a.triggered.connect(slot)
-            if tip:
-                a.setToolTip(tip)
-            tb.addAction(a)
-            return a
-
-        act("👁 Xem tab", self.show_tab, "Chuyển tới tab Shopee của lượt đang chọn")
-        act("🔁 Đăng lại", self.retry, "Tạo lượt đăng mới cho các lượt đang chọn (sau khi đã xử lý lỗi)")
-        act("⏹ Hủy lượt đăng", self.cancel)
+        tb = ActionBar(self)
+        tb.add("Xem tab", self.show_tab, "eye", "Chuyển tới tab Shopee của lượt đang chọn")
+        tb.add("Đăng lại", self.retry, "refresh", "Tạo lượt đăng mới cho các lượt đang chọn (sau khi đã xử lý lỗi)",
+               primary=True)
+        tb.add("Hủy lượt đăng", self.cancel, "ban")
         tb.addSeparator()
-        act("Xóa lịch sử đã xong", self.clear)
-        act("🔄 Làm mới", self.refresh)
+        tb.add("Xóa lịch sử đã xong", self.clear, "clear")
+        tb.add("Làm mới", self.refresh, "refresh")
         self.only_problems = QCheckBox("Chỉ hiện lượt có lỗi / cần xử lý")
         self.only_problems.toggled.connect(self.refresh)
 
@@ -114,8 +118,7 @@ class HistoryTab(QWidget):
         top_bar.addStretch(1)
         top_bar.addWidget(self.only_problems)
 
-        self.summary = QLabel()
-        self.summary.setStyleSheet("font-weight: bold")
+        self.summary = StatsBar()
 
         # ---------------- bảng lượt đăng
         self.jobs = QTableWidget(0, len(JOB_COLUMNS))
@@ -130,12 +133,17 @@ class HistoryTab(QWidget):
         for col, w in ((J_ID, 50), (J_TIME, 135), (J_SHOP, 150), (J_PRODUCT, 260), (J_STATUS, 170),
                        (J_PROBLEMS, 80)):
             self.jobs.setColumnWidth(col, w)
+        _style_table(self.jobs)
+        self.jobs.setWordWrap(False)
+        pills = theme.PillDelegate(self.jobs)
+        self.jobs.setItemDelegateForColumn(J_STATUS, pills)
+        self.jobs.setItemDelegateForColumn(J_PROBLEMS, pills)
         self.jobs.itemSelectionChanged.connect(self._on_job_selected)
         self.jobs.doubleClicked.connect(lambda _: self.show_tab())
 
         # ---------------- bảng các bước
         self.steps_title = QLabel("Chọn một lượt đăng ở bảng trên để xem từng bước.")
-        self.steps_title.setStyleSheet("font-weight: bold; padding-top: 4px")
+        self.steps_title.setStyleSheet("font-weight: 600; font-size: 13px; padding-top: 4px")
         self.steps = QTableWidget(0, len(STEP_COLUMNS))
         self.steps.setHorizontalHeaderLabels(STEP_COLUMNS)
         self.steps.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -149,8 +157,10 @@ class HistoryTab(QWidget):
         sh.setSectionResizeMode(S_HINT, QHeaderView.ResizeMode.Stretch)
         self.steps.setColumnWidth(S_ICON, 30)
         self.steps.setColumnWidth(S_TITLE, 190)
-        self.steps.setColumnWidth(S_STATUS, 100)
+        self.steps.setColumnWidth(S_STATUS, 130)
         self.steps.setColumnWidth(S_SHOT, 45)
+        _style_table(self.steps)
+        self.steps.setItemDelegateForColumn(S_STATUS, theme.PillDelegate(self.steps))
         self.steps.itemSelectionChanged.connect(self._on_step_selected)
 
         # ---------------- khung xem chi tiết bước + ảnh
@@ -160,8 +170,9 @@ class HistoryTab(QWidget):
         self.shot_label = QLabel("Chưa có ảnh chụp")
         self.shot_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.shot_label.setMinimumHeight(180)
-        self.shot_label.setStyleSheet("background:#fafafa;border:1px solid #ddd;color:#888")
-        self.open_shot_btn = QPushButton("Mở ảnh lớn")
+        self.shot_label.setStyleSheet(f"background:{theme.SURFACE};border:1px dashed #CBD0D8;"
+                                      f"border-radius:8px;color:{theme.MUTED}")
+        self.open_shot_btn = QPushButton(theme.icon("image"), " Mở ảnh lớn")
         self.open_shot_btn.setEnabled(False)
         self.open_shot_btn.clicked.connect(lambda: self._shot_path and _open_path(Path(self._shot_path)))
         side = QWidget()
@@ -191,12 +202,13 @@ class HistoryTab(QWidget):
 
         hint = QLabel("👉 Chờ bạn  ⚠ Cần kiểm tra  ✖ Lỗi  ✔ Xong — chọn một bước để xem chi tiết, "
                       "cách xử lý và ảnh chụp tab Shopee (ô app điền viền đỏ).")
-        hint.setStyleSheet("color:#555")
+        hint.setObjectName("Muted")
         hint.setWordWrap(True)
 
         layout = QVBoxLayout(self)
+        layout.setSpacing(8)
         layout.addLayout(top_bar)
-        layout.addWidget(self.summary)
+        layout.addWidget(self.summary, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(hint)
         layout.addWidget(split, 1)
 
@@ -230,14 +242,12 @@ class HistoryTab(QWidget):
             n_prob = problems.get(j["id"], 0)
             values = [str(j["id"]), j["updated_at"], j["profile_name"], j["product_name"], j["status"],
                       f"⚠ {n_prob}" if n_prob else "", j["message"]]
-            color = JOB_COLORS.get(j["status"])
             for col, v in enumerate(values):
                 item = QTableWidgetItem(v)
-                if col == J_STATUS and color is not None:
-                    item.setForeground(QBrush(color))
+                if col == J_STATUS:
+                    theme.set_pill(item, JOB_PILLS.get(j["status"], "neutral"))
                 if col == J_PROBLEMS and n_prob:
-                    item.setForeground(QBrush(QColor("#c62828")))
-                    item.setBackground(QBrush(QColor("#ffebee")))
+                    theme.set_pill(item, "danger")
                 if col == J_MSG:
                     item.setToolTip(v)
                 self.jobs.setItem(row, col, item)
@@ -253,14 +263,19 @@ class HistoryTab(QWidget):
         waiting_user = sum(n for st, n in counts.items() if st in ATTENTION_JOBS)
         with_problems = sum(1 for j in all_jobs if problems.get(j["id"]))
         need = sum(1 for j in all_jobs if problems.get(j["id"]) or j["status"] in ATTENTION_JOBS)
-        self.summary.setText(
-            f"Đang chạy: {active}   |   Chờ bạn thao tác: {waiting_user}   |   "
-            f"Có lỗi/cần kiểm tra: {with_problems}   |   Đã lưu: {counts.get(JOB_SAVED, 0)}"
-        )
+        self.summary.set_stats([
+            ("đang chạy", active, "info" if active else None),
+            ("chờ bạn thao tác", waiting_user, "purple" if waiting_user else None),
+            ("có lỗi / cần kiểm tra", with_problems, "danger" if with_problems else None),
+            ("đã lưu", counts.get(JOB_SAVED, 0), "success"),
+        ])
         tabs = getattr(self.main, "tabs", None)
         if tabs is not None:
             idx = tabs.indexOf(self)
-            tabs.setTabText(idx, f"{self.TAB_TITLE} ({need} cần xem)" if need else self.TAB_TITLE)
+            if hasattr(tabs, "setTabBadge"):
+                tabs.setTabBadge(idx, need)
+            else:
+                tabs.setTabText(idx, f"{self.TAB_TITLE} ({need} cần xem)" if need else self.TAB_TITLE)
 
         # Chưa chọn lượt nào: tự chọn lượt mới nhất để bảng bước không trống.
         if not self.selected_ids() and self.jobs.rowCount():
@@ -308,6 +323,8 @@ class HistoryTab(QWidget):
                     item.setToolTip(v)
                 if fg is not None and c in (S_ICON, S_STATUS):
                     item.setForeground(QBrush(fg))
+                if c == S_STATUS:
+                    theme.set_pill(item, STEP_PILLS.get(st["status"]))
                 if bg is not None:
                     item.setBackground(QBrush(bg))
                 if st["status"] in STEP_PROBLEMS + (STEP_WAIT,) and c == S_STATUS:

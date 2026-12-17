@@ -92,6 +92,7 @@ DEFAULT_SETTINGS = {
     "post_auto_save": "0",          # tự bấm nút lưu sau khi điền đủ
     "post_save_mode": "show",       # show: Lưu & Hiển thị | hide: Lưu & Ẩn
     "post_tabs_per_profile": "3",   # số tab đăng cùng lúc trên một profile
+    "auto_check_update": "1",       # tự kiểm tra bản mới khi mở app
 }
 
 # Trạng thái lượt đăng

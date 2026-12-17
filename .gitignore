@@ -13,3 +13,6 @@ data/
 *.db
 *.csv
 backup_*.zip
+
+# Bản đang cài (do nút Cập nhật ghi), mỗi máy một khác
+.app_version.json

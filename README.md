@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.6.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.7.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -15,6 +15,23 @@ Không cần cài Python hay bất cứ thứ gì:
 Nếu app không mở lên: chạy `RUN.bat --console` (hoặc kéo thả RUN.bat vào cửa sổ cmd rồi thêm ` --console`) để xem lỗi. Muốn cài lại từ đầu: xóa thư mục `.runtime` rồi bấm `RUN.bat`.
 Dữ liệu của bạn (profile, sản phẩm, lịch sử) nằm trong thư mục `data`, không bị ảnh hưởng khi xóa `.runtime`.
 
+## Cập nhật phần mềm ngay trong app (từ 0.7.0)
+
+Cột trái → **Cập nhật**. App kiểm tra GitHub, cho xem bản mới có gì thay đổi, bấm **Cập nhật ngay** là app tự:
+
+1. Tải mã nguồn mới nhất (nhánh `main`) về `data/updates`.
+2. Sao lưu các file sắp bị thay vào `data/updates/backup_<ngày giờ>` (giữ 3 bản gần nhất), rồi chép đè code mới. Lỗi giữa chừng thì tự trả lại bản cũ.
+3. Đóng app (và các trình duyệt đang mở), rồi tự mở lại. Nếu bản mới cần thêm thư viện, một cửa sổ đen hiện ra cài thêm trong vài phút rồi tự mở app.
+
+- **Không đụng tới** thư mục `data` (profile, đăng nhập Shopee, sản phẩm, lịch sử) và `.runtime`.
+- Mỗi lần mở app (và mỗi 6 giờ) app tự kiểm tra bản mới; có bản mới thì nút ở cột trái đổi thành **Có bản mới** kèm chấm xanh. Tắt tự kiểm tra trong hộp thoại Cập nhật.
+- Không cho cập nhật khi đang có lượt đăng sản phẩm chạy dở.
+- Đang dùng bản mới nhất vẫn có nút **Cài lại bản mới nhất** (sửa khi lỡ xóa/sửa hỏng file).
+- Bản **.exe** (PyInstaller) cập nhật theo **Release** mới nhất trên GitHub (đẩy tag `v...` mới có Release). File .exe đang chạy không ghi đè được nên app tải sẵn, thoát, rồi một script chép đè và mở lại.
+- Bản 0.6.0 trở về trước chưa có nút này: tải ZIP 0.7.0 về giải nén đè lên thư mục app **một lần** (giữ nguyên thư mục `data` và `.runtime`), từ đó về sau chỉ cần bấm nút.
+
+Lần đầu mở app trên Windows, app hỏi một lần có tạo **biểu tượng App Shoppe ngoài Desktop** không (làm lại ở **Giới thiệu → Tạo lối tắt ngoài Desktop**).
+
 ## Tính năng bản 1
 
 - Thêm / sửa / xóa profile: tên shop, nhóm, nhân viên phụ trách, proxy, trang mở đầu (mặc định Kênh Người Bán), ghi chú.
@@ -24,15 +41,14 @@ Dữ liệu của bạn (profile, sản phẩm, lịch sử) nằm trong thư m�
 - **Mở trình duyệt** cho một hoặc nhiều profile (giãn cách vài giây giữa các lần mở). Có tùy chọn kiểm tra proxy trước khi mở: proxy chết thì không mở, tránh lộ IP thật.
 - Không cho mở cùng một profile hai lần, không cho chạy hai cửa sổ app trên cùng dữ liệu.
 - Lọc theo nhóm, nhân viên, trạng thái (đang mở, proxy lỗi, trùng proxy/IP, chưa có proxy...), tìm kiếm nhanh.
-- **Nhập/Xuất CSV** (mở được bằng Excel). Có file CSV mẫu.
-- **Sao lưu** database + thư mục profile ra `.zip` (bỏ qua cache cho nhẹ).
+- Menu **Dữ liệu**: **Nhập/Xuất CSV** (mở được bằng Excel), file CSV mẫu, **Sao lưu** database + thư mục profile ra `.zip` (bỏ qua cache cho nhẹ).
 - Mật khẩu proxy được mã hóa bằng Windows DPAPI.
 
 ## Đăng sản phẩm tự động (từ 0.2.0)
 
 ### 1. Chuẩn bị file Excel (.xlsx)
 
-Dòng 1 là tiêu đề, mỗi dòng sau là một sản phẩm. Nút **File Excel mẫu** trong tab Sản phẩm tạo sẵn file mẫu.
+Dòng 1 là tiêu đề, mỗi dòng sau là một sản phẩm. Trang Sản phẩm → **Công cụ → Lưu file Excel mẫu** tạo sẵn file mẫu.
 
 | Cột | Nội dung | Ví dụ |
 |---|---|---|
@@ -57,9 +73,9 @@ Dòng 1 là tiêu đề, mỗi dòng sau là một sản phẩm. Nút **File Exc
 
 ### Khung ảnh cho từng shop
 
-Tab Profile/Shop → **Sửa** shop → **Khung ảnh sản phẩm** → **Chọn khung...** (file PNG nền trong suốt, nên vuông, từ 1000x1000). App chép khung vào `data/frames` và hiện ảnh xem thử; báo nếu khung không có vùng trong suốt (sẽ che kín ảnh) hoặc không vuông (sẽ bị kéo giãn). Shop không có khung thì ảnh chỉ được cắt 1:1 và nén.
+Trang Profile / Shop → **Sửa** shop → **Khung ảnh sản phẩm** → **Chọn khung...** (file PNG nền trong suốt, nên vuông, từ 1000x1000). App chép khung vào `data/frames` và hiện ảnh xem thử; báo nếu khung không có vùng trong suốt (sẽ che kín ảnh) hoặc không vuông (sẽ bị kéo giãn). Shop không có khung thì ảnh chỉ được cắt 1:1 và nén.
 
-Tab Sản phẩm → chọn sản phẩm → **🖼 Xem thử ảnh**: xem trước 9 ảnh sẽ đăng với khung của từng shop, bấm "Chọn ngẫu nhiên lại" để xem lần chọn khác. Ảnh thật của mỗi lượt đăng được lưu trong `data/post_images/luot<ID>` (xóa cùng khi "Xóa lịch sử đã xong").
+Trang Sản phẩm → chọn sản phẩm → **Xem thử ảnh**: xem trước 9 ảnh sẽ đăng với khung của từng shop, bấm "Chọn ngẫu nhiên lại" để xem lần chọn khác. Ảnh thật của mỗi lượt đăng được lưu trong `data/post_images/luot<ID>` (xóa cùng khi "Xóa lịch sử đã xong").
 - Thiếu giá/kho trong Excel thì dùng giá/kho mặc định khi bấm Đăng, hoặc tự nhập trên Shopee.
 
 ### 2. Nhập và kiểm tra
@@ -89,7 +105,7 @@ Tab **Theo dõi đăng** cho thấy mọi lượt đăng và **từng bước** 
 | ✖ Lỗi | Không tìm thấy ô, Shopee không nhận giá trị, chưa đăng nhập, tab bị đóng... |
 
 - Chọn một bước để xem chi tiết, **cách xử lý** và **ảnh chụp tab Shopee**: ô app đã điền có viền **đỏ**, các ô khác cũng khớp có viền **cam**.
-- Cột "Cần xử lý" đếm số bước lỗi/cần kiểm tra. Tên tab hiện số lượt cần bạn xem. Tích "Chỉ hiện lượt có lỗi / cần xử lý" để lọc.
+- Cột "Cần xử lý" đếm số bước lỗi/cần kiểm tra. Mục "Theo dõi đăng" ở cột trái hiện số lượt cần bạn xem. Tích "Chỉ hiện lượt có lỗi / cần xử lý" để lọc.
 - Khi bật "Tự bấm nút Lưu", app **không** tự bấm nếu lượt đó còn bước cần kiểm tra hoặc lỗi.
 - **Xem tab** (hoặc nhấp đúp) để chuyển tới tab Shopee của lượt đó. **Đăng lại** tạo lượt mới sau khi bạn đã xử lý lỗi (vd đã đăng nhập).
 - Ảnh chụp nằm trong `data/screenshots`, bị xóa cùng khi bấm "Xóa lịch sử đã xong".
@@ -101,8 +117,8 @@ Tab **Theo dõi đăng** cho thấy mọi lượt đăng và **từng bước** 
 
 Từ 0.5.0 app tìm ô theo **mã ô cố định** Shopee gắn trong trang (`data-product-edit-field-unique-id`: `name`, `description`, `price`, `stock`, `weight`, `dimension.width/length/height`, `parentSku`, `images`, `promotionImages`, `category`). Không thấy mã ô thì app quay về tìm theo **chữ nhãn** ("Tên sản phẩm", "Giá", "Kho hàng"...). File cấu hình của bản cũ vẫn dùng được: ô `selector` để trống sẽ tự dùng mã ô mới. Nếu Shopee đổi giao diện:
 
-- **File cấu hình form** mở `data/shopee_form.json` để sửa nhãn, đường dẫn trang, hoặc điền `selector` (CSS) cho từng ô. Lưu file là có hiệu lực ở lượt đăng sau, không cần build lại.
-- **Chụp cấu trúc trang**: mở trang Thêm sản phẩm trong profile rồi bấm nút này. App lưu một file zip (ảnh chụp, HTML, danh sách ô nhập) trong `data/diagnostics`. Gửi file này cho người phát triển để chỉnh cấu hình. File có thể chứa thông tin shop, chỉ gửi cho người tin tưởng.
+- **Công cụ → File cấu hình form** mở `data/shopee_form.json` để sửa nhãn, đường dẫn trang, hoặc điền `selector` (CSS) cho từng ô. Lưu file là có hiệu lực ở lượt đăng sau, không cần build lại.
+- **Công cụ → Chụp cấu trúc trang**: mở trang Thêm sản phẩm trong profile rồi bấm nút này. App lưu một file zip (ảnh chụp, HTML, danh sách ô nhập) trong `data/diagnostics`. Gửi file này cho người phát triển để chỉnh cấu hình. File có thể chứa thông tin shop, chỉ gửi cho người tin tưởng.
 
 ## Extension Chrome "Học thao tác đăng sản phẩm" (từ 0.3.0)
 
@@ -110,7 +126,7 @@ Extension ghi lại cách bạn **tự tay** đăng một sản phẩm trên Kê
 
 ### Cài (một lần)
 
-1. Lấy thư mục `chrome-extension`: có sẵn trong thư mục app (`dist\AppShoppe\chrome-extension`), hoặc tải `AppShoppe-extension.zip` ở trang Release rồi giải nén. Trong app: tab Sản phẩm → **Thư mục extension**.
+1. Lấy thư mục `chrome-extension`: có sẵn trong thư mục app (`dist\AppShoppe\chrome-extension`), hoặc tải `AppShoppe-extension.zip` ở trang Release rồi giải nén. Trong app: trang Sản phẩm → **Công cụ → Thư mục extension**.
 2. Mở Chrome, vào `chrome://extensions`.
 3. Bật **Chế độ dành cho nhà phát triển** (góc trên bên phải).
 4. Bấm **Tải tiện ích đã giải nén** và chọn thư mục `chrome-extension`.
@@ -123,7 +139,7 @@ Có thể cài trong Chrome thường, hoặc trong cửa sổ Chrome của mộ
 2. Bấm biểu tượng extension → **Bắt đầu ghi**. Góc phải trang hiện bảng "App Shoppe đang ghi" (kéo thanh tiêu đề để di chuyển).
 3. Đăng một sản phẩm bằng tay như bình thường. Mỗi lần bấm vào một ô, bảng nổi cho biết extension đoán ô đó là gì ("tự nhận"). Nếu sai hoặc chưa nhận ra, chọn lại ở **"Ô này là..."**. Cần gán đủ: Tên, Mô tả, Ảnh, Ngành hàng, Giá, Kho, Cân nặng, 3 ô Rộng/Dài/Cao, nút Lưu.
 4. Bấm **Lưu** trên Shopee. Sau đó trên extension bấm **Dừng ghi** → **Xuất file cho App Shoppe** (file `ghi_thao_tac_shopee_....json`).
-5. Trong app: tab Sản phẩm → **Học từ extension** → chọn file vừa xuất. App báo đã học được ô nào, còn thiếu ô nào. Cấu hình cũ được lưu trong `data/recordings`.
+5. Trong app: trang Sản phẩm → **Công cụ → Học từ extension** → chọn file vừa xuất. App báo đã học được ô nào, còn thiếu ô nào. Cấu hình cũ được lưu trong `data/recordings`.
 
 Extension chỉ chạy trên `banhang.shopee.vn`, không ghi gì ở trang đăng nhập/xác minh và không ghi mật khẩu. Bản ghi chỉ nằm trong Chrome của bạn cho tới khi bạn xuất file.
 
@@ -168,7 +184,7 @@ Tất cả nằm trong thư mục `data` cạnh file chạy:
 
 Có thể đổi chỗ lưu bằng biến môi trường `APP_SHOPPE_DATA`.
 
-**Chuyển sang máy khác:** mật khẩu proxy và cookie đăng nhập của Chrome đều được mã hóa theo tài khoản Windows. Vì vậy chép thư mục `data` sang máy khác sẽ mất mật khẩu proxy và phải đăng nhập Shopee lại. Cách làm đúng: **Xuất CSV (kèm mật khẩu)** ở máy cũ, rồi **Nhập CSV** ở máy mới.
+**Chuyển sang máy khác:** mật khẩu proxy và cookie đăng nhập của Chrome đều được mã hóa theo tài khoản Windows. Vì vậy chép thư mục `data` sang máy khác sẽ mất mật khẩu proxy và phải đăng nhập Shopee lại. Cách làm đúng: **Dữ liệu → Xuất CSV (kèm mật khẩu)** ở máy cũ, rồi **Dữ liệu → Nhập CSV** ở máy mới.
 
 ## File CSV
 
@@ -199,7 +215,13 @@ app_shoppe/
   products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước, kiểm tra
   shopee_poster.py  điền form Thêm sản phẩm trên Kênh Người Bán, chụp cấu trúc trang
   backup.py         sao lưu zip
-  gui/main_window.py, gui/dialogs.py   giao diện PySide6 (tab Profile)
+  updater.py        nút Cập nhật: kiểm tra GitHub, tải, sao lưu, chép đè, khởi động lại
+  shortcut.py       tạo lối tắt ngoài Desktop
+  assets/           icon app (app.ico, app.png; vẽ lại bằng tools/make_icon.py)
+  gui/theme.py      màu, stylesheet, bộ icon SVG, ô trạng thái dạng pill
+  gui/widgets.py    thanh điều hướng trái, thanh công cụ, màn hình trống
+  gui/update_dialog.py   hộp thoại Cập nhật, Giới thiệu
+  gui/main_window.py, gui/dialogs.py   giao diện PySide6 (trang Profile)
   gui/products_tab.py, gui/product_dialogs.py, gui/history_tab.py, gui/posting.py   đăng sản phẩm
 chrome-extension/   extension Chrome ghi thao tác (Manifest V3)
 tests/              pytest

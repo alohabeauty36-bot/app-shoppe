@@ -27,7 +27,7 @@ jobs:
         run: python -m pytest -q
 
       - name: Đóng gói bằng PyInstaller
-        run: python -m PyInstaller --noconfirm --clean --windowed --name AppShoppe --collect-submodules app_shoppe --collect-all playwright run.py
+        run: python -m PyInstaller --noconfirm --clean --windowed --name AppShoppe --icon app_shoppe/assets/app.ico --add-data "app_shoppe/assets;app_shoppe/assets" --collect-submodules app_shoppe --collect-all playwright run.py
 
       - name: Kiểm tra bản đóng gói
         shell: pwsh

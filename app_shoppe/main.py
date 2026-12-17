@@ -33,6 +33,10 @@ def selftest() -> int:
         assert secret.decrypt(secret.encrypt("thử")) == "thử"
         import openpyxl  # noqa: F401  (đọc file Excel sản phẩm)
         import PIL  # noqa: F401  (cắt ảnh 1:1, gắn khung)
+        from PySide6 import QtSvg  # noqa: F401  (icon giao diện)
+
+        from .gui import theme
+        assert (theme.ASSETS / "app.png").exists(), "thiếu icon app"
         with sync_playwright():
             pass
     except Exception:
@@ -42,28 +46,47 @@ def selftest() -> int:
     return 0
 
 
+def _windows_app_id() -> None:
+    """Để thanh taskbar Windows hiện icon App Shoppe thay vì icon Python."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AlohaBeauty.AppShoppe")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main() -> int:
     if "--selftest" in sys.argv:
         setup_logging()
         return selftest()
     setup_logging()
     log = logging.getLogger("app_shoppe")
-    log.info("Khởi động %s %s, dữ liệu tại %s", APP_NAME, __version__, paths.data_dir())
+    after_update = "--after-update" in sys.argv
+    log.info("Khởi động %s %s, dữ liệu tại %s%s", APP_NAME, __version__, paths.data_dir(),
+             " (vừa cập nhật)" if after_update else "")
 
+    _windows_app_id()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setStyle("Fusion")
+    app.setApplicationVersion(__version__)
+    from .gui import theme
+
+    theme.apply(app)
 
     # Chỉ cho chạy 1 cửa sổ app trên cùng thư mục dữ liệu, tránh 2 nơi cùng mở 1 profile.
+    # Vừa cập nhật xong thì chờ bản cũ thoát hẳn.
     lock = QLockFile(str(paths.data_dir() / "app.lock"))
-    if not lock.tryLock(100):
+    if not lock.tryLock(30000 if after_update else 100):
         QMessageBox.warning(None, APP_NAME, "Ứng dụng đang chạy rồi (cùng thư mục dữ liệu).")
         return 1
 
     from .gui.main_window import MainWindow
 
     db = Database(paths.db_path())
-    window = MainWindow(db)
+    window = MainWindow(db, after_update=after_update)
     window.show()
     try:
         return app.exec()

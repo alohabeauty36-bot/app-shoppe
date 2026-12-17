@@ -30,7 +30,7 @@ async def _launch(p):
 
 
 async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, plan=None, extra=None,
-                    brand: str = "", attributes: dict | None = None):
+                    brand: str = "", attributes: dict | None = None, cert: tuple | None = None):
     from playwright.async_api import async_playwright
 
     html = FIXTURE.read_text(encoding="utf-8")
@@ -46,6 +46,8 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, pla
                           description="Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
                           images=images, price=125000, stock=50, weight_g=120, dims=(10, 15, 5), sku="TRA-01")
     payload.attributes = dict(attributes or {})
+    if cert is not None:
+        payload.cert_number, payload.cert_files = cert[0], list(cert[1])
     if plan is not None:
         payload.images, payload.image_plan = [], plan
     reports, steps, history = [], {}, []
@@ -101,6 +103,8 @@ def test_two_step_form_manual_save(tmp_path):
     assert any(k == "save" and s == STEP_WAIT and "thuộc tính" in d for k, s, d in history)
     assert steps["attributes"][0] == STEP_OK and steps["save"][0] == STEP_OK
     saved.pop("attrs")
+    assert saved.pop("cert") is None
+    assert any(k == "certificate" and s == STEP_SKIP for k, s, d in history)
     assert saved == {"name": "Trà thảo mộc hoa cúc hộp 30 gói x 3g",
                      "description": "Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
                      "price": "125000", "stock": "50", "weight": "120", "w": "10", "l": "15", "h": "5",
@@ -239,3 +243,42 @@ def test_add_new_value_needs_real_key_press(tmp_path):
     assert a["Tên tổ chức chịu trách nhiệm sản xuất"] == ["Công ty TNHH Mộc Tâm"]
     assert a["Địa chỉ tổ chức chịu trách nhiệm sản xuất"] == ["Số 1 đường ABC, TP. Hồ Chí Minh"]
     assert a["Hạn sử dụng"] == ["18 tháng"]
+
+
+def _cert_files(tmp_path, names=("hoa_don.pdf", "giay_phep.jpg")):
+    out = []
+    for n in names:
+        f = tmp_path / n
+        f.write_bytes(b"%PDF-1.4 test" if n.endswith(".pdf") else b"\xff\xd8\xff\xe0 test")
+        out.append(str(f))
+    return out
+
+
+def test_certificate_popup_filled_and_confirmed(tmp_path):
+    files = _cert_files(tmp_path)
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_required_attrs=1&confirm_needs_key=1", auto_save=True, user_saves=False,
+                  cert=("HD-0012345", files)))
+    assert steps["certificate"][0] == STEP_OK, steps["certificate"]
+    assert "HD-0012345" in steps["certificate"][1] and "2 tệp" in steps["certificate"][1]
+    assert "vĩnh viễn" in steps["certificate"][1]
+    assert saved["cert"] == {"number": "HD-0012345", "files": 2, "names": ["hoa_don.pdf", "giay_phep.jpg"],
+                             "forever": True}
+    assert reports[-1][0] == JOB_SAVED  # đủ chứng từ -> app tự bấm Lưu
+
+
+def test_certificate_missing_files_not_opened(tmp_path):
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_required_attrs=1", auto_save=True, user_saves=True,
+                  cert=("HD-1", [str(tmp_path / "khong_co.pdf")])))
+    assert steps["certificate"][0] == STEP_WARN and "thiếu" in steps["certificate"][1].lower()
+    assert not any(k == "save" and "Đã bấm Lưu" in d for k, s, d in history)  # không tự Lưu
+    assert saved["cert"] is None
+
+
+def test_certificate_absent_for_category(tmp_path):
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_cert=1&no_required_attrs=1", auto_save=True, user_saves=False,
+                  cert=("HD-1", _cert_files(tmp_path, ("a.png",)))))
+    assert steps["certificate"][0] == STEP_SKIP and "không có mục" in steps["certificate"][1]
+    assert reports[-1][0] == JOB_SAVED

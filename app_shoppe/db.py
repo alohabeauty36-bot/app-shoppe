@@ -55,6 +55,8 @@ CREATE TABLE IF NOT EXISTS products (
     shelf_life    TEXT NOT NULL DEFAULT '',
     maker_name    TEXT NOT NULL DEFAULT '',
     maker_address TEXT NOT NULL DEFAULT '',
+    cert_number   TEXT NOT NULL DEFAULT '',
+    cert_files    TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS post_jobs (
@@ -129,6 +131,7 @@ STEP_DEFS = [
     ("shelf_life", "Hạn sử dụng"),
     ("maker_name", "Tên tổ chức chịu trách nhiệm sản xuất"),
     ("maker_address", "Địa chỉ tổ chức chịu trách nhiệm sản xuất"),
+    ("certificate", "Chứng từ sản phẩm"),
     ("attributes", "Thuộc tính bắt buộc (bạn điền)"),
     ("price", "Điền giá"),
     ("stock", "Điền kho hàng"),
@@ -193,6 +196,8 @@ class Database:
             ("products", "shelf_life", "TEXT NOT NULL DEFAULT ''"),
             ("products", "maker_name", "TEXT NOT NULL DEFAULT ''"),
             ("products", "maker_address", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "cert_number", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "cert_files", "TEXT NOT NULL DEFAULT ''"),
             ("profiles", "frame_path", "TEXT NOT NULL DEFAULT ''"),
         ):
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
@@ -318,7 +323,7 @@ class Database:
     # ---------------- sản phẩm ----------------
     _PRODUCT_COLS = ("name", "description", "ingredients", "pack_spec", "image_folder",
                      "weight_text", "size_text", "price", "stock", "sku", "cover_folder",
-                     "brand", "origin", "shelf_life", "maker_name", "maker_address")
+                     "brand", "origin", "shelf_life", "maker_name", "maker_address", "cert_number", "cert_files")
 
     def _row_to_product(self, row: sqlite3.Row):
         from .products import Product

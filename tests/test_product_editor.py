@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 Image = pytest.importorskip("PIL.Image")
 
-from app_shoppe.gui.product_editor import FIELD_SECTION, SECTIONS, ProductDialog  # noqa: E402
+from app_shoppe.gui.product_editor import FIELD_SECTION, SECTION_INDEX, SECTIONS, ProductDialog  # noqa: E402
 from app_shoppe.products import Product, validate  # noqa: E402
 
 
@@ -47,12 +47,13 @@ def test_edit_roundtrip_keeps_all_fields(app, tmp_path):
     p = _good(tmp_path)
     dlg = ProductDialog(None, p)
     assert dlg.current_section() == "basic"
-    assert [b.status.text() for b in dlg.nav_buttons] == ["✓"] * 5
+    assert [b.status.text() for b in dlg.nav_buttons] == ["✓"] * len(SECTIONS)
     dlg._save()
     out = dlg.result_product
     assert out is not None and out is not p          # bản sao, không sửa sản phẩm gốc khi chưa bấm Lưu
     for attr in ("id", "name", "description", "ingredients", "pack_spec", "cover_folder", "image_folder",
-                 "weight_text", "size_text", "price", "stock", "sku", "brand", "origin", "shelf_life"):
+                 "weight_text", "size_text", "price", "stock", "sku", "brand", "origin", "shelf_life",
+                 "cert_number", "cert_files"):
         assert getattr(out, attr) == getattr(p, attr), attr
 
 
@@ -68,7 +69,7 @@ def test_opens_at_first_section_with_errors(app, tmp_path):
 
 def test_new_product_does_not_shout_errors_until_touched(app):
     dlg = ProductDialog(None)
-    assert [b.status.text() for b in dlg.nav_buttons] == ["1", "2", "3", "4", "5"]
+    assert [b.status.text() for b in dlg.nav_buttons] == [str(i + 1) for i in range(len(SECTIONS))]
     assert "✖" not in dlg.weight_hint.text()
     dlg._go(2)                       # sang Vận chuyển: mục Thông tin cơ bản coi như đã xem
     assert dlg.nav_buttons[0].status.text().endswith("lỗi")
@@ -93,4 +94,21 @@ def test_navigation_buttons(app):
     dlg._go(len(SECTIONS) - 1)
     assert not dlg.next_btn.isEnabled()
     dlg._go(99)                      # ngoài phạm vi: bỏ qua
-    assert dlg.current_section() == "detail"
+    assert dlg.current_section() == "certificate"
+
+
+def test_certificate_section(app, tmp_path):
+    p = _good(tmp_path)
+    doc = tmp_path / "hoa_don.pdf"
+    doc.write_bytes(b"%PDF")
+    p.cert_number, p.cert_files = "HD-01", str(doc)
+    dlg = ProductDialog(None, p)
+    dlg._go(SECTION_INDEX["certificate"])
+    assert "1 tệp" in dlg.cert_files_hint.text() and "hoa_don.pdf" in dlg.cert_files_hint.text()
+    dlg.cert_number.setText("")
+    dlg._revalidate()
+    status = {b.section.key: b.status.text() for b in dlg.nav_buttons}
+    assert status["certificate"] == "1 lưu ý"          # có tài liệu nhưng thiếu số chứng từ
+    dlg.cert_number.setText("HD-02")
+    dlg._save()
+    assert dlg.result_product.cert_number == "HD-02" and dlg.result_product.cert_files == str(doc)

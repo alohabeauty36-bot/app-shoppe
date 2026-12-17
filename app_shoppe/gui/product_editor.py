@@ -33,6 +33,9 @@ from PySide6.QtWidgets import (
 
 from ..products import (
     ATTR_MAX,
+    CERT_EXTS,
+    CERT_FILES_MAX,
+    CERT_NUMBER_MAX,
     DESC_MAX,
     GALLERY_NEED,
     NAME_MAX,
@@ -46,6 +49,7 @@ from ..products import (
     parse_dimensions_cm,
     parse_int,
     parse_weight_grams,
+    split_cert_files,
     validate,
 )
 from . import theme
@@ -65,6 +69,7 @@ SECTIONS = [
     Section("shipping", "Vận chuyển", "Trọng lượng, kích thước", "truck"),
     Section("sales", "Giá & kho hàng", "Giá, kho, SKU", "tag"),
     Section("detail", "Thông tin chi tiết", "Thương hiệu, xuất xứ...", "list"),
+    Section("certificate", "Chứng từ sản phẩm", "Số chứng từ, tài liệu", "shield"),
 ]
 SECTION_INDEX = {s.key: i for i, s in enumerate(SECTIONS)}
 
@@ -75,6 +80,7 @@ FIELD_SECTION = {
     "weight": "shipping", "size": "shipping",
     "price": "sales", "stock": "sales",
     "attributes": "detail",
+    "certificate": "certificate",
 }
 
 ORIGIN_SUGGESTIONS = ["Việt Nam", "Trung Quốc", "Hàn Quốc", "Nhật Bản", "Thái Lan", "Đài Loan", "Mỹ",
@@ -303,7 +309,7 @@ class ProductDialog(QDialog):
         self.pages = QStackedWidget()
         builders = {
             "basic": self._build_basic, "images": self._build_images, "shipping": self._build_shipping,
-            "sales": self._build_sales, "detail": self._build_detail,
+            "sales": self._build_sales, "detail": self._build_detail, "certificate": self._build_certificate,
         }
         for s in SECTIONS:
             self.pages.addWidget(self._page(s, builders[s.key]()))
@@ -375,7 +381,7 @@ class ProductDialog(QDialog):
             lay.addWidget(btn)
             self.nav_buttons.append(btn)
         lay.addStretch(1)
-        tip = QLabel("Alt+1…5 chuyển mục · Ctrl+S lưu")
+        tip = QLabel(f"Alt+1…{len(SECTIONS)} chuyển mục · Ctrl+S lưu")
         tip.setObjectName("SectionSub")
         tip.setContentsMargins(10, 0, 0, 2)
         lay.addWidget(tip)
@@ -446,6 +452,9 @@ class ProductDialog(QDialog):
             "sales": "Không bắt buộc. Để trống thì dùng giá/kho mặc định trong cửa sổ Đăng, hoặc tự nhập trên Shopee.",
             "detail": "App tự chọn đúng giá trị trong danh sách của Shopee; chưa có thì tự bấm "
                       "\"+ Thêm thuộc tính mới\" và gõ giá trị vào (tối đa 80 ký tự).",
+            "certificate": "Không bắt buộc. Khi đăng, app bấm \"Thêm Chứng từ\" trên Shopee, điền Số chứng từ, "
+                           "tải tài liệu, chọn \"Có hiệu lực vĩnh viễn\" rồi bấm Xác nhận - chỉ khi có đủ "
+                           "cả số chứng từ và tài liệu.",
         }[key]
 
     # -------------------------------------------------------------- các mục
@@ -610,6 +619,38 @@ class ProductDialog(QDialog):
         w.setLayout(form)
         return w
 
+    def _build_certificate(self) -> QWidget:
+        self.cert_number = self._edit("certificate", "vd số hóa đơn VAT / hợp đồng / giấy phép", CERT_NUMBER_MAX)
+        self.cert_number_hint = _Hint()
+        self.cert_files = self._edit("certificate", r"vd D:\Chung tu\hoa_don.pdf; D:\Chung tu\giay_phep.jpg")
+        self.cert_files.setClearButtonEnabled(True)
+        pick = QPushButton(theme.icon("file"), "Chọn tệp...")
+        pick.setAutoDefault(False)
+        pick.clicked.connect(self._pick_cert_files)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(self.cert_files, 1)
+        row.addWidget(pick)
+        self.cert_files_hint = _Hint()
+        form = _form()
+        form.addRow(_label("Số chứng từ"), _stack(self.cert_number, self.cert_number_hint))
+        form.addRow(_label("Tài liệu chứng từ"), _stack(row, self.cert_files_hint))
+        return _stack(form, _info(
+            f"Tối đa {CERT_FILES_MAX} tệp .jpg/.png/.pdf (hoặc chọn 1 thư mục chứa các tệp). "
+            "Ngày hết hạn luôn chọn <b>Có hiệu lực vĩnh viễn</b>. Thiếu số chứng từ hoặc tài liệu thì app "
+            "không mở popup Chứng từ và báo trong Theo dõi đăng."))
+
+    def _pick_cert_files(self) -> None:
+        current = split_cert_files(self.cert_files.text())
+        start = str(current[0].parent) if current else ""
+        files, _ = QFileDialog.getOpenFileNames(self, f"Chọn tài liệu chứng từ (tối đa {CERT_FILES_MAX} tệp)", start,
+                                                "Chứng từ (*.jpg *.jpeg *.png *.pdf)")
+        if files:
+            self.cert_files.setText("; ".join(str(Path(f)) for f in files[:CERT_FILES_MAX]))
+            if len(files) > CERT_FILES_MAX:
+                QMessageBox.information(self, f"Tối đa {CERT_FILES_MAX} tệp",
+                                        f"Shopee chỉ nhận {CERT_FILES_MAX} tệp, app giữ {CERT_FILES_MAX} tệp đầu.")
+
     # -------------------------------------------------------------- dữ liệu
     def _fill(self, p: Product) -> None:
         if self.original:
@@ -630,6 +671,8 @@ class ProductDialog(QDialog):
         self.shelf_life.setText(p.shelf_life)
         self.maker_name.setText(p.maker_name)
         self.maker_address.setText(p.maker_address)
+        self.cert_number.setText(p.cert_number)
+        self.cert_files.setText(p.cert_files)
 
     def _collect(self) -> Product:
         """Sản phẩm theo nội dung đang nhập (bản sao, chưa đụng tới sản phẩm gốc)."""
@@ -650,6 +693,8 @@ class ProductDialog(QDialog):
         p.shelf_life = self.shelf_life.text().strip()
         p.maker_name = self.maker_name.text().strip()
         p.maker_address = self.maker_address.text().strip()
+        p.cert_number = self.cert_number.text().strip()
+        p.cert_files = "; ".join(normalize_folder(x) for x in self.cert_files.text().split(";") if x.strip())
         return p
 
     def issues(self) -> list[Issue]:
@@ -752,6 +797,26 @@ class ProductDialog(QDialog):
             else:
                 hint.show_text(self.attr_defaults[key])
 
+        # Chứng từ sản phẩm
+        files = p.certificate_files()
+        good = [f for f in files if f.is_file() and f.suffix.lower() in CERT_EXTS]
+        number_len = len(p.cert_number)
+        if p.cert_number and not files:
+            self.cert_number_hint.show_text(f"{number_len}/{CERT_NUMBER_MAX} · Thêm tài liệu thì app mới điền chứng từ",
+                                            "warn")
+        elif p.cert_number:
+            self.cert_number_hint.show_text(f"{number_len}/{CERT_NUMBER_MAX}", "ok")
+        else:
+            self.cert_number_hint.show_text("Để trống nếu sản phẩm không cần chứng từ.")
+        cert_errs = [i.message for i in by_field.get("certificate", []) if "tệp" in i.message]
+        if cert_errs:
+            self.cert_files_hint.show_text(" · ".join(cert_errs), "warn")
+        elif good:
+            self.cert_files_hint.show_text(f"{len(good)} tệp sẽ được tải lên: " + ", ".join(f.name for f in good[:3]),
+                                           "ok" if p.cert_number else "warn")
+        else:
+            self.cert_files_hint.show_text(f"Tối đa {CERT_FILES_MAX} tệp .jpg/.png/.pdf, cách nhau bằng dấu ;")
+
         # Huy hiệu từng mục + chân trang
         for btn in self.nav_buttons:
             key = btn.section.key
@@ -802,7 +867,8 @@ class ProductDialog(QDialog):
         self._revalidate()
         if focus:
             first = {"basic": self.name, "images": self.cover_folder, "shipping": self.weight,
-                     "sales": self.price, "detail": self.brand}[SECTIONS[index].key]
+                     "sales": self.price, "detail": self.brand,
+                     "certificate": self.cert_number}[SECTIONS[index].key]
             first.setFocus()
 
     # -------------------------------------------------------------- hành động

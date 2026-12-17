@@ -52,6 +52,8 @@ def build_payload(job_id: int, product: Product, default_price: int | None,
         dims=product.dimensions_cm,
         sku=product.sku.strip(),
         attributes=product.shopee_attributes(),
+        cert_number=product.cert_number.strip(),
+        cert_files=[str(f) for f in product.certificate_files()],
     )
 
 

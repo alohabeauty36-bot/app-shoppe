@@ -9,8 +9,9 @@ File Excel (.xlsx), dữ liệu bắt đầu từ dòng 2 nếu dòng 1 là tiê
   Cột 6  Trọng lượng 1 hộp (vd: 100 gam, 0,5 kg)
   Cột 7  Kích thước hộp rộng x dài x cao (vd: 10 x 15 x 5 cm)
 Cột thêm: Giá, Kho hàng, SKU, Thư mục ảnh đại diện, Thương hiệu, Xuất xứ, Hạn sử dụng,
-Tên tổ chức chịu trách nhiệm sản xuất, Địa chỉ tổ chức chịu trách nhiệm sản xuất -
-theo thứ tự cột 8 đến 16, hoặc đặt đúng tiêu đề đó ở bất kỳ cột nào sau cột 7.
+Tên tổ chức chịu trách nhiệm sản xuất, Địa chỉ tổ chức chịu trách nhiệm sản xuất,
+Số chứng từ, Tài liệu chứng từ (tối đa 3 tệp .jpg/.png/.pdf, cách nhau bằng dấu ; hoặc 1 thư mục) -
+theo thứ tự cột 8 đến 18, hoặc đặt đúng tiêu đề đó ở bất kỳ cột nào sau cột 7.
 Mỗi lượt đăng dùng 9 ảnh: 1 ảnh đại diện lấy ngẫu nhiên trong thư mục ảnh đại diện
 + 8 ảnh lấy ngẫu nhiên trong thư mục ảnh sản phẩm.
 """
@@ -29,6 +30,9 @@ MAX_IMAGES = 9
 GALLERY_NEED = MAX_IMAGES - 1   # 8 ảnh ngoài ảnh đại diện
 NAME_MAX = 120
 ATTR_MAX = 80     # Shopee cho nhập tối đa 80 ký tự khi thêm giá trị thuộc tính mới
+CERT_NUMBER_MAX = 50
+CERT_FILES_MAX = 3
+CERT_EXTS = {".jpg", ".jpeg", ".png", ".pdf"}
 NAME_MIN = 10
 DESC_MAX = 3000
 
@@ -53,6 +57,9 @@ class Product:
     shelf_life: str = ""        # Hạn sử dụng, vd 12 tháng
     maker_name: str = ""        # Tên tổ chức chịu trách nhiệm sản xuất
     maker_address: str = ""     # Địa chỉ tổ chức chịu trách nhiệm sản xuất
+    # Chứng từ sản phẩm (popup "Chỉnh sửa Chứng từ Sản phẩm"): số chứng từ + tối đa 3 tệp
+    cert_number: str = ""
+    cert_files: str = ""        # đường dẫn tệp, cách nhau bằng ";" - hoặc 1 thư mục
     source_row: int = 0
     created_at: str = ""
 
@@ -73,6 +80,9 @@ class Product:
     def full_description(self) -> str:
         return compose_description(self.description, self.ingredients, self.pack_spec)
 
+    def certificate_files(self) -> list[Path]:
+        return split_cert_files(self.cert_files)
+
     def shopee_attributes(self, default_brand: str = "") -> dict[str, str]:
         """Giá trị điền vào phần Thông tin chi tiết, theo đúng tên ô trên Shopee."""
         return {
@@ -82,6 +92,19 @@ class Product:
             "Tên tổ chức chịu trách nhiệm sản xuất": self.maker_name.strip(),
             "Địa chỉ tổ chức chịu trách nhiệm sản xuất": self.maker_address.strip(),
         }
+
+
+def split_cert_files(text: str) -> list[Path]:
+    """Tệp chứng từ: danh sách cách nhau bằng ; (hoặc xuống dòng), hoặc 1 thư mục (lấy các tệp trong đó)."""
+    parts = [normalize_folder(t) for t in re.split(r"[;\n\r]+", str(text or "")) if t.strip()]
+    out: list[Path] = []
+    for part in parts:
+        p = Path(part)
+        if p.is_dir():
+            out += sorted((f for f in p.iterdir() if f.is_file() and f.suffix.lower() in CERT_EXTS), key=_natural_key)
+        else:
+            out.append(p)
+    return out
 
 
 def normalize_shelf_life(text: str) -> str:
@@ -101,7 +124,7 @@ class Issue:
     level: str  # "error" | "warn"
     message: str
     # Ô liên quan, để giao diện đưa lỗi về đúng tab: name, description, cover, gallery,
-    # weight, size, price, stock, attributes
+    # weight, size, price, stock, attributes, certificate
     field: str = ""
 
 
@@ -226,6 +249,34 @@ def compose_description(description: str, ingredients: str, pack_spec: str) -> s
 
 
 # ------------------------------------------------------------------ kiểm tra
+def validate_certificate(product: Product) -> list[Issue]:
+    """Chứng từ: app chỉ bấm Xác nhận khi có đủ số chứng từ và tệp hợp lệ."""
+    number = product.cert_number.strip()
+    files = product.certificate_files()
+    if not number and not product.cert_files.strip():
+        return []
+    out: list[Issue] = []
+    if not number:
+        out.append(Issue("warn", "Chứng từ: có tài liệu nhưng thiếu số chứng từ - app sẽ không điền chứng từ", field="certificate"))
+    elif len(number) > CERT_NUMBER_MAX:
+        out.append(Issue("warn", f"Số chứng từ dài {len(number)} ký tự, Shopee chỉ cho tối đa {CERT_NUMBER_MAX}",
+                         field="certificate"))
+    if not files:
+        out.append(Issue("warn", "Chứng từ: có số chứng từ nhưng chưa có tài liệu - app sẽ không điền chứng từ",
+                         field="certificate"))
+    else:
+        missing = [f.name for f in files if not f.is_file()]
+        bad = [f.name for f in files if f.is_file() and f.suffix.lower() not in CERT_EXTS]
+        if missing:
+            out.append(Issue("warn", "Không thấy tệp chứng từ: " + ", ".join(missing[:3]), field="certificate"))
+        if bad:
+            out.append(Issue("warn", "Tệp chứng từ phải là .jpg/.png/.pdf: " + ", ".join(bad[:3]), field="certificate"))
+        if len(files) > CERT_FILES_MAX:
+            out.append(Issue("warn", f"Có {len(files)} tệp chứng từ, Shopee chỉ nhận {CERT_FILES_MAX} tệp đầu",
+                         field="certificate"))
+    return out
+
+
 def validate(product: Product, default_price: int | None = None,
              default_stock: int | None = None) -> list[Issue]:
     issues: list[Issue] = []
@@ -271,6 +322,7 @@ def validate(product: Product, default_price: int | None = None,
         if len(value) > ATTR_MAX:
             issues.append(Issue("warn", f"{label} dài {len(value)} ký tự, Shopee chỉ cho nhập tối đa {ATTR_MAX}",
                                 field="attributes"))
+    issues += validate_certificate(product)
     empty = sorted({i.name for i in covers + gallery if i.stat().st_size == 0})
     if empty:
         issues.append(Issue("error", "Ảnh rỗng: " + ", ".join(empty[:5]), field="gallery"))
@@ -306,10 +358,13 @@ _OPTIONAL_HEADERS = {
     "shelf_life": ("hạn sử dụng", "han su dung", "hsd"),
     "maker_name": ("tên tổ chức chịu trách nhiệm sản xuất", "ten to chuc chiu trach nhiem san xuat",
                    "tổ chức chịu trách nhiệm sản xuất", "tên tổ chức sản xuất", "nhà sản xuất", "nha san xuat"),
+    "cert_number": ("số chứng từ", "so chung tu", "số giấy phép", "so giay phep"),
+    "cert_files": ("tài liệu chứng từ", "tai lieu chung tu", "tài liệu giấy phép", "tai lieu giay phep",
+                   "tệp chứng từ", "chứng từ", "chung tu"),
     "maker_address": ("địa chỉ tổ chức chịu trách nhiệm sản xuất", "dia chi to chuc chiu trach nhiem san xuat",
                       "địa chỉ tổ chức sản xuất", "địa chỉ sản xuất", "địa chỉ nhà sản xuất", "dia chi san xuat"),
 }
-_TEXT_ATTRS = ("brand", "origin", "shelf_life", "maker_name", "maker_address")
+_TEXT_ATTRS = ("brand", "origin", "shelf_life", "maker_name", "maker_address", "cert_number")
 
 
 def _norm_header(v) -> str:
@@ -349,7 +404,8 @@ def read_excel(path: Path | str) -> ExcelResult:
 
     start = 0
     optional_cols = {"price": 7, "stock": 8, "sku": 9, "cover": 10,  # chỉ số 0-based mặc định
-                     "brand": 11, "origin": 12, "shelf_life": 13, "maker_name": 14, "maker_address": 15}
+                     "brand": 11, "origin": 12, "shelf_life": 13, "maker_name": 14, "maker_address": 15,
+                     "cert_number": 16, "cert_files": 17}
     if _looks_like_header(rows[0]):
         start = 1
         found = {}
@@ -395,6 +451,10 @@ def read_excel(path: Path | str) -> ExcelResult:
         for key in _TEXT_ATTRS:
             cell = get(row, optional_cols.get(key))
             setattr(p, key, _text(cell.value) if cell is not None else "")
+        cert_cell = get(row, optional_cols.get("cert_files"))
+        if cert_cell is not None:
+            link = _cell_value(cert_cell)
+            p.cert_files = "; ".join(normalize_folder(x) for x in re.split(r"[;\n\r]+", _text(link)) if x.strip())
         result.products.append(p)
     return result
 
@@ -409,7 +469,8 @@ def write_template(path: Path | str) -> None:
     headers = ["Tên sản phẩm", "Mô tả sản phẩm", "Thành phần", "Quy cách hộp",
                "Thư mục ảnh sản phẩm (8 ảnh)", "Trọng lượng 1 hộp", "Kích thước hộp (rộng x dài x cao)",
                "Giá", "Kho hàng", "SKU", "Thư mục ảnh đại diện", "Thương hiệu", "Xuất xứ", "Hạn sử dụng",
-               "Tên tổ chức chịu trách nhiệm sản xuất", "Địa chỉ tổ chức chịu trách nhiệm sản xuất"]
+               "Tên tổ chức chịu trách nhiệm sản xuất", "Địa chỉ tổ chức chịu trách nhiệm sản xuất",
+               "Số chứng từ", "Tài liệu chứng từ"]
     ws.append(headers)
     ws.append([
         "Trà thảo mộc ABC hộp 30 gói x 3g",
@@ -423,10 +484,11 @@ def write_template(path: Path | str) -> None:
         r"D:\Anh san pham\Tra ABC\Anh dai dien",
         "Trà Mộc Tâm", "Việt Nam", "12 tháng",
         "Công ty ABC", "Số 1 đường ABC, Quận 1, TP. Hồ Chí Minh",
+        "HD-0012345", r"D:\Chung tu\Tra ABC\hoa_don.pdf; D:\Chung tu\Tra ABC\giay_phep.jpg",
     ])
-    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38, 18, 14, 14, 34, 44]
+    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38, 18, 14, 14, 34, 44, 16, 50]
     for i, w in enumerate(widths):
-        ws.column_dimensions[chr(ord("A") + i)].width = w  # tối đa 16 cột (A-P)
+        ws.column_dimensions[chr(ord("A") + i)].width = w  # tối đa 18 cột (A-R)
     for cell in ws[1]:
         cell.font = Font(bold=True)
     for cell in ws[2]:

@@ -105,6 +105,21 @@ DEFAULT_CONFIG: dict = {
     "category": {"label": "Ngành hàng", "selector": _fid("category"), "text": ""},
     # Khối thuộc tính (Thương hiệu, Xuất xứ, Hạn sử dụng...): app liệt kê ô bắt buộc để bạn điền.
     "attributes_selector": _fid("brandAndAttributes"),
+    # Chứng từ sản phẩm (học từ trang thật 12/2026): nút "Thêm Chứng từ" mở popup "Chỉnh sửa Chứng từ
+    # Sản phẩm" gồm Số Chứng từ (≤50 ký tự), Tài liệu Giấy phép (Tải tệp lên (n/3), jpg/png/pdf),
+    # Ngày hết hạn (Có hiệu lực vĩnh viễn / Có ngày hết hạn), nút Hủy / Xác nhận.
+    "certificate": {
+        "box_selector": _fid("certificationInfo"),
+        "open_buttons": ["Thêm Chứng từ", "Chỉnh sửa", "Sửa"],
+        "modal_selector": ".eds-modal__content:visible",
+        "modal_title": "Chứng từ Sản phẩm",
+        "number_label": "Số Chứng từ",
+        "file_selector": ".certification-proof input[type=file]",
+        "upload_button_text": "Tải tệp lên",
+        "forever_text": "Có hiệu lực vĩnh viễn",
+        "confirm_text": "Xác nhận",
+        "upload_wait_sec": 90,
+    },
     # Các ô Thông tin chi tiết (học từ trang thật 12/2026). Ô chọn: có nút gợi ý dưới ô, hoặc mở
     # danh sách, gõ tìm, bấm đúng tên; chưa có thì "+ Thêm thuộc tính mới", gõ, bấm ✓. Danh sách hiện
     # ở cuối trang (không nằm trong ô). KHÔNG bấm Esc để đóng: Shopee sẽ chọn luôn dòng đang sáng.
@@ -178,6 +193,9 @@ class PostPayload:
     image_plan: object = None
     # Thông tin chi tiết: tên ô trên Shopee -> giá trị (Thương hiệu, Xuất xứ, Hạn sử dụng...)
     attributes: dict = field(default_factory=dict)
+    # Chứng từ sản phẩm: số chứng từ + tối đa 3 tệp (.jpg/.png/.pdf), luôn chọn "Có hiệu lực vĩnh viễn"
+    cert_number: str = ""
+    cert_files: list = field(default_factory=list)
 
 
 @dataclass
@@ -383,6 +401,9 @@ ATTRIBUTE_STEPS = (
     ("maker_name", "Tên tổ chức chịu trách nhiệm sản xuất"),
     ("maker_address", "Địa chỉ tổ chức chịu trách nhiệm sản xuất"),
 )
+HINT_CERT = ("Chưa xác nhận được Chứng từ sản phẩm. Xem popup trong tab: điền Số Chứng từ, tải tệp (jpg/png/pdf, "
+             "tối đa 3), chọn \"Có hiệu lực vĩnh viễn\" rồi bấm Xác nhận. Kiểm tra số chứng từ và tệp trong phần "
+             "Sửa sản phẩm của app.")
 HINT_ATTRS = ("Ngành hàng này có thuộc tính bắt buộc. Điền các ô có dấu * trong phần Thông tin chi tiết "
               "(chọn từ danh sách của Shopee) trước khi bấm Lưu.")
 
@@ -837,6 +858,121 @@ class FieldFiller:
         status, msg = await self.select_attribute("Thương hiệu", brand, allow_add=False)
         return ("missing" if status == "absent" else status), msg
 
+    # ---------------------------------------------------------- Chứng từ sản phẩm
+    async def fill_certificate(self, number: str, files: list[str]) -> tuple[str, str]:
+        """Mở popup Chứng từ, điền số, tải tệp, chọn Có hiệu lực vĩnh viễn, bấm Xác nhận khi đủ.
+
+        Trả về (ok | absent | missing, mô tả). Chưa đủ thì để popup mở cho bạn làm tiếp, không bấm Xác nhận.
+        """
+        spec = self.cfg["certificate"]
+        loop = asyncio.get_running_loop()
+        box = self.page.locator(spec["box_selector"])
+        appear = loop.time() + 10
+        while await box.count() == 0:
+            if loop.time() > appear:
+                return "absent", "Ngành hàng này không có mục Chứng từ sản phẩm"
+            await asyncio.sleep(0.5)
+        box = box.first
+        if number and _fold(number) in _fold(await box.inner_text()):
+            return "ok", f"Đã có chứng từ số {number}"
+        opener = None
+        for name in spec["open_buttons"]:
+            btn = box.get_by_role("button", name=name)
+            if await btn.count():
+                opener = btn.first
+                break
+        if opener is None:
+            return "missing", "Không thấy nút Thêm Chứng từ"
+        await opener.scroll_into_view_if_needed()
+        await opener.click()
+        modal = self.page.locator(spec["modal_selector"]).filter(has_text=spec["modal_title"])
+        for _ in range(20):
+            if await modal.count():
+                break
+            await asyncio.sleep(0.3)
+        if not await modal.count():
+            return "missing", "Bấm Thêm Chứng từ nhưng không thấy popup"
+        modal = modal.last
+        done: list[str] = []
+        problems: list[str] = []
+
+        # 1) Số Chứng từ
+        num_box = modal.locator(".eds-form-item").filter(has_text=spec["number_label"]).locator("input")
+        if await num_box.count():
+            await self.type_text(num_box.first, number[:50])
+            if _norm_text(await num_box.first.input_value()) == _norm_text(number[:50]):
+                done.append(f"số {number[:50]}")
+            else:
+                problems.append("Số Chứng từ không nhận giá trị")
+        else:
+            problems.append("không thấy ô Số Chứng từ")
+
+        # 2) Tài liệu Giấy phép (tối đa 3 tệp)
+        files = files[:3]
+        up = modal.locator(spec["file_selector"])
+        if await up.count() == 0:
+            up = modal.locator("input[type=file]")
+        if await up.count():
+            counter_btn = modal.get_by_role("button", name=re.compile(re.escape(spec["upload_button_text"])))
+
+            async def uploaded() -> int | None:
+                if not await counter_btn.count():
+                    return None
+                m = re.search(r"\((\d+)\s*/\s*\d+\)", await counter_btn.first.inner_text())
+                return int(m.group(1)) if m else None
+
+            before = await uploaded() or 0
+            if before >= len(files):
+                done.append(f"{before} tệp đã có")
+            else:
+                await up.first.set_input_files(files)
+                deadline = loop.time() + float(spec.get("upload_wait_sec", 90))
+                count = before
+                while loop.time() < deadline:
+                    count = await uploaded()
+                    if count is not None and count >= len(files):
+                        break
+                    await asyncio.sleep(1.0)
+                await asyncio.sleep(1.5)  # chờ Shopee tải xong tệp cuối
+                if count is not None and count >= len(files):
+                    done.append(f"{count} tệp")
+                elif count is None:
+                    done.append(f"đã chọn {len(files)} tệp (không đọc được bộ đếm)")
+                else:
+                    problems.append(f"Shopee mới nhận {count}/{len(files)} tệp")
+        else:
+            problems.append("không thấy nút Tải tệp lên")
+
+        # 3) Ngày hết hạn: Có hiệu lực vĩnh viễn
+        forever = modal.locator("label").filter(has_text=spec["forever_text"])
+        if await forever.count():
+            await forever.first.click()
+            radio = forever.first.locator("input[type=radio]")
+            checked = await radio.first.is_checked() if await radio.count() else True
+            if checked:
+                done.append("có hiệu lực vĩnh viễn")
+            else:
+                problems.append("chưa chọn được Có hiệu lực vĩnh viễn")
+        else:
+            problems.append("không thấy lựa chọn Có hiệu lực vĩnh viễn")
+
+        if problems:
+            return "missing", ("Chưa bấm Xác nhận vì " + "; ".join(problems)
+                               + (". Đã làm: " + ", ".join(done) if done else ""))
+        # 4) Đủ thông tin -> Xác nhận
+        await modal.get_by_role("button", name=spec["confirm_text"], exact=True).click()
+        for _ in range(30):
+            if not await self.page.locator(spec["modal_selector"]).filter(has_text=spec["modal_title"]).count():
+                return "ok", "Đã xác nhận chứng từ: " + ", ".join(done)
+            await asyncio.sleep(0.3)
+        err = ""
+        try:
+            err = _norm_text(await modal.locator(".eds-form-item__error, .eds-form-item__extra, .error")
+                             .first.inner_text(timeout=1000))
+        except Exception:  # noqa: BLE001
+            pass
+        return "missing", "Đã bấm Xác nhận nhưng popup chưa đóng" + (f": {err}" if err else "")
+
     async def required_attributes(self) -> list[dict] | None:
         sel = self.cfg.get("attributes_selector") or ""
         if not sel:
@@ -1245,6 +1381,27 @@ class ShopeePoster:
                 problems += 1
                 self.step(job, key, STEP_WARN, msg, HINT_BRAND if key == "brand" else HINT_ATTR.format(label=label),
                           await self.screenshot(page, job, key))
+
+        # Chứng từ sản phẩm: chỉ làm khi phần mềm có đủ số chứng từ và tệp.
+        cert_files = [f for f in (p.cert_files or []) if Path(f).is_file()]
+        if not p.cert_number and not p.cert_files:
+            self.step(job, "certificate", STEP_SKIP, "Sản phẩm chưa có số chứng từ / tài liệu")
+        elif not p.cert_number or not cert_files:
+            problems += 1
+            self.step(job, "certificate", STEP_WARN,
+                      "Thiếu " + ("số chứng từ" if not p.cert_number else "tệp tài liệu (không thấy tệp trên máy)")
+                      + " - app không mở popup Chứng từ", HINT_CERT)
+        else:
+            self.step(job, "certificate", STEP_RUNNING, f"Đang điền chứng từ số {p.cert_number}")
+            status, msg = await filler.fill_certificate(p.cert_number, cert_files)
+            if status == "ok":
+                self.step(job, "certificate", STEP_OK, msg)
+            elif status == "absent":
+                self.step(job, "certificate", STEP_SKIP, msg)
+            else:
+                problems += 1
+                self.step(job, "certificate", STEP_WARN, msg, HINT_CERT,
+                          await self.screenshot(page, job, "certificate"))
 
         attrs = await filler.required_attributes()
         attrs_missing = bool(attrs and any(a.get("empty") for a in attrs))

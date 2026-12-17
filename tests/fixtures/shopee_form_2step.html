@@ -28,6 +28,11 @@
   <div data-product-edit-field-unique-id="category" class="product-category-box"><span id="cat"></span></div>
   <!-- Thông tin chi tiết giống trang thật: mỗi ô là .attribute-select-item; danh sách mở ra ở cuối trang. -->
   <div data-product-edit-field-unique-id="brandAndAttributes" id="attrBox"></div>
+  <!-- Chứng từ sản phẩm: nút "Thêm Chứng từ" mở popup "Chỉnh sửa Chứng từ Sản phẩm" (giống trang thật). -->
+  <div data-product-edit-field-unique-id="certificationInfo" id="certBox">
+    <div class="edit-label">Chứng từ sản phẩm</div><div id="certShow"></div>
+    <button type="button" class="eds-button eds-button--normal" id="certOpen">Thêm Chứng từ</button>
+  </div>
   <div class="edit-row"><div class="edit-label">* Mô tả sản phẩm</div>
     <div data-product-edit-field-unique-id="description"><div class="ql-editor ql-blank" contenteditable="true"></div></div></div>
   <div class="edit-row"><div class="edit-label">* Giá</div>
@@ -49,6 +54,25 @@
 </div>
 
 <div class="eds-popper-container" id="poppers"></div>
+<div class="eds-modal__content eds-modal__content--normal hidden" id="certModal">
+  <div class="eds-modal__title">Chỉnh sửa Chứng từ Sản phẩm</div>
+  <div>Sản phẩm này cần bổ sung chứng từ để được đăng bán.</div>
+  <div class="eds-form-item"><label class="eds-form-item__label">Số Chứng từ</label>
+    <div class="eds-form-item__content"><div class="eds-input"><div class="eds-input__inner">
+      <input class="eds-input__input" placeholder="Nhập vào" maxlength="50" id="certNum"></div></div></div></div>
+  <div class="eds-form-item"><label class="eds-form-item__label">Tài liệu Giấy phép</label>
+    <div class="eds-form-item__content"><div class="upload-file certification-proof"><div class="eds-upload">
+      <input type="file" class="eds-upload__input" accept=".jpg, .jpeg, .png, .pdf" multiple id="certFile" style="display:none">
+      <button type="button" class="eds-button eds-button--normal" id="certUp">Tải tệp lên (0/3)</button></div></div></div></div>
+  <div class="eds-form-item"><label class="eds-form-item__label">Ngày hết hạn</label>
+    <div class="eds-form-item__content"><div class="expiry-date-options">
+      <label class="eds-radio"><input type="radio" class="eds-radio__input" name="certExp" value="1" id="certForever"> Có hiệu lực vĩnh viễn</label>
+      <div class="expiry-date-option-with-date"><label class="eds-radio"><input type="radio" class="eds-radio__input" name="certExp" value="2"> Có ngày hết hạn</label></div>
+    </div></div></div>
+  <div class="eds-form-item__error" id="certErr"></div>
+  <button type="button" class="eds-button eds-button--normal" id="certCancel">Hủy</button>
+  <button type="button" class="eds-button eds-button--primary eds-button--normal" id="certOk">Xác nhận</button>
+</div>
 <script>
   const params = new URLSearchParams(location.search);
   const UPLOAD_MS = Number(params.get('upload_ms') || 1500);
@@ -154,11 +178,30 @@
     document.addEventListener('mousedown', e => { if (!pop.contains(e.target) && !sel.contains(e.target)) pop.classList.add('hidden'); });
     $('attrBox').appendChild(item);
   });
+  // ---- Chứng từ sản phẩm
+  let certCount = 0;
+  $('certOpen').addEventListener('click', () => $('certModal').classList.remove('hidden'));
+  $('certUp').addEventListener('click', () => $('certFile').click());
+  $('certFile').addEventListener('change', e => {
+    const n = e.target.files.length; window.certFileNames = [...e.target.files].map(f => f.name);
+    setTimeout(() => { certCount = Math.min(3, certCount + n); $('certUp').textContent = `Tải tệp lên (${certCount}/3)`; }, 800);
+  });
+  $('certCancel').addEventListener('click', () => $('certModal').classList.add('hidden'));
+  $('certOk').addEventListener('click', () => {
+    const num = $('certNum').value.trim();
+    if (!num || !certCount || !$('certForever').checked) { $('certErr').textContent = 'Vui lòng điền đầy đủ thông tin'; return; }
+    window.certData = {number: num, files: certCount, names: window.certFileNames, forever: true};
+    $('certShow').textContent = `Số chứng từ: ${num} · ${certCount} tệp · Vĩnh viễn`;
+    $('certOpen').textContent = 'Chỉnh sửa';
+    $('certModal').classList.add('hidden');
+  });
+  if (params.has('no_cert')) $('certBox').remove();  // ngành hàng không cần chứng từ
   $('next').addEventListener('click', () => { $('step1').classList.add('hidden'); $('step2').classList.remove('hidden'); });
   $('save').addEventListener('click', () => {
     window.savedData = {
       brand: window.attrValues['Thương hiệu'][0] || '',
       attrs: JSON.parse(JSON.stringify(window.attrValues)),
+      cert: window.certData || null,
       name: $('name').value,
       description: document.querySelector('.ql-editor').innerText,
       price: document.querySelector('[data-product-edit-field-unique-id="price"] input').value,

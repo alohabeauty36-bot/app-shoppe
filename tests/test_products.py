@@ -252,3 +252,35 @@ def test_template_has_detail_columns(tmp_path):
     p = prod.read_excel(path).products[0]
     assert p.brand == "Trà Mộc Tâm" and p.origin == "Việt Nam" and p.shelf_life == "12 tháng"
     assert p.maker_name and p.maker_address
+
+
+def test_certificate_fields_excel_db_and_validation(tmp_path):
+    from openpyxl import Workbook
+
+    from app_shoppe.db import Database
+
+    folder = tmp_path / "ct"
+    folder.mkdir()
+    (folder / "2_giay_phep.jpg").write_bytes(b"x")
+    (folder / "1_hoa_don.pdf").write_bytes(b"x")
+    (folder / "ghi_chu.txt").write_bytes(b"x")
+    path = tmp_path / "sp.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Tên sản phẩm", "Mô tả", "", "", "", "Trọng lượng", "", "Số chứng từ", "Tài liệu chứng từ"])
+    ws.append(["Trà A hộp 30 gói", "Mô tả", "", "", "", "100 g", "", "HD-01", str(folder)])
+    ws.append(["Trà B hộp 30 gói", "Mô tả", "", "", "", "100 g", "", "",
+               f"{folder / '1_hoa_don.pdf'}; {folder / 'khong_co.png'}"])
+    wb.save(path)
+    a, b = prod.read_excel(path).products
+    assert a.cert_number == "HD-01"
+    assert [f.name for f in a.certificate_files()] == ["1_hoa_don.pdf", "2_giay_phep.jpg"]
+    assert not [i for i in prod.validate_certificate(a)]
+    msgs = " | ".join(i.message for i in prod.validate_certificate(b))
+    assert "thiếu số chứng từ" in msgs and "khong_co.png" in msgs
+    assert all(i.field == "certificate" for i in prod.validate_certificate(b))
+    assert prod.validate_certificate(prod.Product()) == []
+
+    db = Database(tmp_path / "app.db")
+    saved = db.get_product(db.add_product(a).id)
+    assert saved.cert_number == "HD-01" and saved.cert_files == str(folder)

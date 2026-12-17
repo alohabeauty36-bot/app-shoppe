@@ -226,6 +226,10 @@ class PostDialog(QDialog):
         self.default_price.setPlaceholderText("dùng khi Excel không có giá")
         self.default_stock = QLineEdit(db.get_setting("post_default_stock"))
         self.default_stock.setPlaceholderText("dùng khi Excel không có kho")
+        self.brand = QLineEdit(db.get_setting("post_brand"))
+        self.brand.setPlaceholderText("để trống = bạn tự chọn trên Shopee")
+        self.brand.setToolTip("App tìm đúng tên này trong danh sách Thương hiệu của Shopee và chọn. "
+                              "Thương hiệu phải có sẵn trong danh sách (đã đăng ký với Shopee).")
         self.tabs_spin = QSpinBox()
         self.tabs_spin.setRange(1, 10)
         self.tabs_spin.setValue(db.get_int_setting("post_tabs_per_profile", 1))
@@ -245,6 +249,7 @@ class PostDialog(QDialog):
         form = QFormLayout()
         form.addRow("Giá mặc định (đ)", self.default_price)
         form.addRow("Kho mặc định", self.default_stock)
+        form.addRow("Thương hiệu", self.brand)
         form.addRow("Số tab cùng lúc mỗi shop", self.tabs_spin)
         form.addRow("", self.skip_saved)
         form.addRow("", save_row)
@@ -252,7 +257,8 @@ class PostDialog(QDialog):
         note = QLabel(
             "Cách chạy: app mở trang thêm sản phẩm trong trình duyệt của từng shop, tải ảnh, điền tên, mô tả. "
             "Bạn chọn <b>Ngành hàng</b> trong tab đó, app tự điền giá, kho, cân nặng, kích thước. "
-            "Sau đó bạn kiểm tra thuộc tính bắt buộc (thương hiệu, xuất xứ...) rồi bấm Lưu.<br>"
+            "App chọn Thương hiệu theo ô trên. Bạn kiểm tra thuộc tính bắt buộc còn lại (xuất xứ, hạn sử dụng...) "
+            "rồi bấm Lưu.<br>"
             "⚠ Đăng cùng một nội dung y hệt lên nhiều shop dễ bị Shopee coi là đăng trùng. "
             "Nên chỉnh tên/mô tả/ảnh cho khác nhau giữa các shop."
         )
@@ -298,6 +304,7 @@ class PostDialog(QDialog):
         self.db.set_setting("post_default_price", "" if price is None else str(price))
         self.db.set_setting("post_default_stock", "" if stock is None else str(stock))
         self.db.set_setting("post_tabs_per_profile", str(self.tabs_spin.value()))
+        self.db.set_setting("post_brand", self.brand.text().strip())
         self.db.set_setting("post_auto_save", "1" if self.auto_save.isChecked() else "0")
         self.db.set_setting("post_save_mode", self.save_mode.currentData())
         bad = [p.name for p in self.products if has_errors(validate(p, price, stock))]
@@ -311,5 +318,6 @@ class PostDialog(QDialog):
             auto_save=self.auto_save.isChecked(),
             save_mode=self.save_mode.currentData(),
             tabs_per_profile=self.tabs_spin.value(),
+            brand=self.brand.text().strip(),
         )
         self.accept()

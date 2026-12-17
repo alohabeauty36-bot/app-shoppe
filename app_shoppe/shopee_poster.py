@@ -23,6 +23,7 @@ import copy
 import json
 import logging
 import re
+import unicodedata
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
@@ -104,6 +105,17 @@ DEFAULT_CONFIG: dict = {
     "category": {"label": "Ngành hàng", "selector": _fid("category"), "text": ""},
     # Khối thuộc tính (Thương hiệu, Xuất xứ, Hạn sử dụng...): app liệt kê ô bắt buộc để bạn điền.
     "attributes_selector": _fid("brandAndAttributes"),
+    # Ô Thương hiệu là ô chọn (học từ trang thật 12/2026): có nút gợi ý dưới ô, hoặc mở danh sách,
+    # gõ tìm (tối thiểu 2 ký tự) rồi bấm đúng tên. Danh sách hiện ở cuối trang (không nằm trong ô).
+    "brand": {
+        "item_selector": _fid("brandAndAttributes", ".product-brand-item"),
+        "value_selector": ".eds-selector__inner",
+        "open_selector": ".eds-selector",
+        "suggest_selector": _fid("brandAndAttributes", ".brand-rcmd-box__item"),
+        "search_selector": ".eds-select-popover-content input",
+        "option_selector": ".eds-select-popover-content .eds-option",
+        "search_wait_sec": 8,
+    },
     "save_buttons": {
         "show": ["Lưu & Hiển thị", "Lưu và Hiển thị", "Lưu và hiển thị"],
         "hide": ["Lưu & Ẩn", "Lưu và Ẩn", "Lưu và ẩn"],
@@ -166,6 +178,7 @@ class PostOptions:
     wait_fields_minutes: float = 20    # chờ người dùng chọn ngành hàng
     watch_minutes: float = 120         # theo dõi tab chờ bấm Lưu
     poll_sec: float = 2.0
+    brand: str = ""                    # Thương hiệu chọn trong danh sách của Shopee, rỗng = để bạn chọn
 
 
 Reporter = Callable[[int, str, str], None]  # job_id, trạng thái, ghi chú
@@ -306,6 +319,11 @@ def _norm_text(s: str) -> str:
     return re.sub(r"\s+", " ", s or "").strip()
 
 
+def _fold(s: str) -> str:
+    """So tên không phân biệt hoa/thường, khoảng trắng, kiểu gõ dấu tiếng Việt."""
+    return _norm_text(unicodedata.normalize("NFC", s or "")).casefold()
+
+
 HINT_MISSING = ("App không thấy ô \"{title}\" trên trang. Lượt này hãy tự điền ô đó trong tab. "
                 "Để lần sau app tự điền: trên extension bấm Ghi tiếp → bấm vào ô {title} → chọn "
                 "\"Ô này là {title}\" → Xuất file → trong app bấm \"Học từ extension\".")
@@ -338,6 +356,8 @@ HINT_NEXT = ("Shopee chưa cho bấm \"Tiếp theo\" - thường do ảnh chưa 
              "và điền tiếp.")
 HINT_STEP2 = ("Đã bấm \"Tiếp theo\" nhưng Shopee chưa chuyển sang bước 2. Xem tab xem Shopee báo lỗi gì, sửa rồi "
               "bấm Tiếp theo lại - app vẫn đang chờ.")
+HINT_BRAND = ("Không chọn được Thương hiệu. Thương hiệu phải có sẵn trong danh sách của Shopee (đã đăng ký). "
+              "Kiểm tra tên trong cửa sổ Đăng sản phẩm (ô Thương hiệu) cho đúng từng chữ, hoặc tự chọn trong tab.")
 HINT_ATTRS = ("Ngành hàng này có thuộc tính bắt buộc. Điền các ô có dấu * trong phần Thông tin chi tiết "
               "(chọn từ danh sách của Shopee) trước khi bấm Lưu.")
 
@@ -606,6 +626,84 @@ class FieldFiller:
         spec = self.cfg.get("category") or {}
         text = await self._box_text(spec.get("selector", "")) or ""
         return text if ">" in text else ""
+
+    async def brand_value(self) -> str | None:
+        """Thương hiệu đang chọn: None = không có ô, "" = chưa chọn."""
+        spec = self.cfg.get("brand") or {}
+        loc = self.page.locator(f"{spec.get('item_selector', '')} {spec.get('value_selector', '')}")
+        try:
+            if await loc.count() == 0:
+                return None
+            el = loc.first
+            if "placeholder" in ((await el.get_attribute("class")) or ""):
+                return ""
+            return _norm_text(await el.inner_text())
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _click_exact(self, selector: str, want: str) -> bool:
+        loc = self.page.locator(selector)
+        for i in range(await loc.count()):
+            el = loc.nth(i)
+            try:
+                if await el.is_visible() and _fold(await el.inner_text()) == want:
+                    await el.click()
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
+    async def _brand_is(self, want: str, wait: float = 3.0) -> bool:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + wait
+        while True:
+            if _fold(await self.brand_value() or "") == want:
+                return True
+            if loop.time() > deadline:
+                return False
+            await asyncio.sleep(0.3)
+
+    async def select_brand(self, brand: str) -> tuple[str, str]:
+        """Chọn Thương hiệu. Trả về (ok | missing, mô tả)."""
+        spec = self.cfg.get("brand") or {}
+        want = _fold(brand)
+        loop = asyncio.get_running_loop()
+        appear = loop.time() + float(spec.get("appear_wait_sec", 10))
+        current = await self.brand_value()
+        while current is None and loop.time() < appear:  # khối thuộc tính hiện sau ngành hàng
+            await asyncio.sleep(0.5)
+            current = await self.brand_value()
+        if current is None:
+            return "missing", "Không thấy ô Thương hiệu trên trang"
+        if _fold(current) == want:
+            return "ok", f"Đã có sẵn \"{current}\""
+        # 1) Nút gợi ý của Shopee ngay dưới ô.
+        if await self._click_exact(spec.get("suggest_selector", ""), want) and await self._brand_is(want):
+            return "ok", f"Đã chọn \"{brand}\" (nút gợi ý của Shopee)"
+        # 2) Mở danh sách, gõ tìm, bấm đúng tên.
+        item = self.page.locator(spec.get("item_selector", "")).first
+        await item.scroll_into_view_if_needed()
+        await item.locator(spec.get("open_selector", "")).first.click()
+        deadline = loop.time() + float(spec.get("search_wait_sec", 8))
+        typed = False
+        while loop.time() < deadline:
+            if not typed:
+                search = self.page.locator(spec.get("search_selector", ""))
+                for i in range(await search.count()):
+                    if await search.nth(i).is_visible():
+                        await search.nth(i).fill(brand)
+                        typed = True
+                        break
+            if await self._click_exact(spec.get("option_selector", ""), want):
+                if await self._brand_is(want):
+                    return "ok", f"Đã chọn \"{brand}\" trong danh sách Thương hiệu"
+                break
+            await asyncio.sleep(0.5)
+        await self.page.keyboard.press("Escape")
+        got = await self.brand_value()
+        where = "sau khi gõ tìm" if typed else "(không thấy ô tìm)"
+        return "missing", (f"Không thấy \"{brand}\" trong danh sách Thương hiệu của Shopee {where}"
+                           + (f", ô đang là \"{got}\"" if got else ""))
 
     async def required_attributes(self) -> list[dict] | None:
         sel = self.cfg.get("attributes_selector") or ""
@@ -990,6 +1088,17 @@ class ShopeePoster:
                           f"Shopee tự gợi ý ngành hàng theo tên: {category}. Kiểm tra lại cho đúng trước khi Lưu")
             else:
                 self.step(job, "category", STEP_WAIT, "Nhớ chọn đúng Ngành hàng trước khi Lưu", HINT_CATEGORY)
+
+        if opts.brand:
+            self.step(job, "brand", STEP_RUNNING, f"Đang chọn \"{opts.brand}\"")
+            status, msg = await filler.select_brand(opts.brand)
+            if status == "ok":
+                self.step(job, "brand", STEP_OK, msg)
+            else:
+                problems += 1
+                self.step(job, "brand", STEP_WARN, msg, HINT_BRAND, await self.screenshot(page, job, "brand"))
+        else:
+            self.step(job, "brand", STEP_SKIP, "Chưa đặt Thương hiệu trong cửa sổ Đăng sản phẩm - bạn tự chọn")
 
         attrs = await filler.required_attributes()
         attrs_missing = bool(attrs and any(a.get("empty") for a in attrs))

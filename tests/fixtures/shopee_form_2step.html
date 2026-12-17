@@ -27,8 +27,14 @@
 <div id="step2" class="hidden">
   <div data-product-edit-field-unique-id="category" class="product-category-box"><span id="cat"></span></div>
   <div data-product-edit-field-unique-id="brandAndAttributes">
-    <div class="edit-row"><div class="edit-label edit-title">* Thương hiệu</div>
-      <input type="text" placeholder="Vui lòng điền vào" id="brand"></div>
+    <!-- Ô Thương hiệu giống trang thật: ô chọn + nút gợi ý; danh sách mở ra ở cuối trang. -->
+    <div class="attribute-select-item"><div class="edit-row"><div class="edit-label edit-title">* Thương hiệu</div>
+      <div class="product-edit-form-item product-brand-item"><div class="eds-select">
+        <div class="eds-selector single-selector" tabindex="0" id="brandSel">
+          <div class="eds-selector__inner placeholder line-clamp--1" id="brandVal">Vui lòng chọn</div></div></div></div>
+      <div class="brand-rcmd-box" id="brandChips"><div class="brand-rcmd-box__tags">
+        <span class="brand-rcmd-box__item">Mộc Tâm An</span><span class="brand-rcmd-box__item">Trà Mộc Tâm</span>
+      </div></div></div></div>
     <div class="edit-row"><div class="edit-label edit-title">* Xuất xứ</div><div>Vui lòng chọn</div></div>
     <div class="edit-row"><div class="edit-label edit-title">Thành phần</div><div>Vui lòng chọn</div></div>
   </div>
@@ -52,6 +58,10 @@
   <button type="button" id="save">Lưu &amp; Hiển thị</button>
 </div>
 
+<div class="eds-popper-container"><div class="eds-popper eds-select-popover-content hidden" id="brandPop">
+  <ul class="eds-dropdown-menu"><div class="eds-input eds-select__filter"><input class="eds-input__input"
+    placeholder="Vui lòng nhập tối thiểu 2 ký tự." id="brandSearch"></div>
+  <div class="eds-select__options" id="brandOpts"></div></ul></div></div>
 <script>
   const params = new URLSearchParams(location.search);
   const UPLOAD_MS = Number(params.get('upload_ms') || 1500);
@@ -84,9 +94,27 @@
     $('cat').textContent = $('name').value ? 'Thực phẩm và đồ uống > Đồ uống > Trà thảo mộc' : '';
     refresh();
   });
+  const BRANDS = ['No brand', 'Mộc Tâm An', 'Trà Mộc Tâm', 'A TUẤN KHANG', 'ABI', 'ADC Rice'];
+  if (params.has('no_brand_chips')) $('brandChips').remove();
+  const pickBrand = b => {
+    $('brandVal').textContent = b; $('brandVal').classList.remove('placeholder'); $('brandPop').classList.add('hidden');
+  };
+  const renderBrands = () => {
+    const q = $('brandSearch').value.trim().toLowerCase();
+    $('brandOpts').innerHTML = '';
+    BRANDS.filter(b => q.length < 2 || b.toLowerCase().includes(q)).forEach(b => {
+      const o = document.createElement('div'); o.className = 'eds-option'; o.textContent = b;
+      o.addEventListener('click', () => pickBrand(b)); $('brandOpts').appendChild(o);
+    });
+  };
+  $('brandSel').addEventListener('click', () => { $('brandPop').classList.toggle('hidden'); renderBrands(); });
+  $('brandSearch').addEventListener('input', () => setTimeout(renderBrands, 300));
+  document.querySelectorAll('.brand-rcmd-box__item').forEach(c => c.addEventListener('click', () => pickBrand(c.textContent)));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') $('brandPop').classList.add('hidden'); });
   $('next').addEventListener('click', () => { $('step1').classList.add('hidden'); $('step2').classList.remove('hidden'); });
   $('save').addEventListener('click', () => {
     window.savedData = {
+      brand: $('brandVal').classList.contains('placeholder') ? '' : $('brandVal').textContent,
       name: $('name').value,
       description: document.querySelector('.ql-editor').innerText,
       price: document.querySelector('[data-product-edit-field-unique-id="price"] input').value,

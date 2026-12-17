@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.7.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.8.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -90,8 +90,9 @@ Chọn sản phẩm → **Đăng lên shop...** → tích các shop → **Bắt 
 2. Mở trang Thêm sản phẩm. **Bước 1 của Shopee**: tải ảnh (Shopee tự lấy ảnh đầu làm **Ảnh bìa**; nếu ảnh bìa còn trống app tải ảnh đầu vào), điền tên.
 3. Chờ ảnh tải xong rồi tự bấm **Tiếp theo**.
 4. **Bước 2**: Shopee tự gợi ý **Ngành hàng** theo tên (app ghi lại ngành hàng đó để bạn kiểm tra). App điền mô tả, giá, kho, cân nặng, 3 ô kích thước, SKU. Nếu Shopee không gợi ý, app chờ bạn chọn ngành hàng rồi điền tiếp.
-5. App liệt kê các **thuộc tính bắt buộc** còn trống (Thương hiệu, Xuất xứ, Hạn sử dụng...). Bạn điền rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app chỉ tự bấm khi mọi bước đều xong và không còn thuộc tính bắt buộc trống.
-6. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp. (Nếu bạn bấm **Hủy** trên Shopee, trang cũng rời form: hãy kiểm tra lại trong danh sách sản phẩm.)
+5. App tự chọn **Thương hiệu** theo ô "Thương hiệu" trong cửa sổ Đăng sản phẩm (mặc định **Trà Mộc Tâm**; để trống thì bạn tự chọn): bấm nút gợi ý của Shopee nếu có, không thì mở danh sách, gõ tìm và chọn đúng tên. Thương hiệu phải có sẵn trong danh sách của Shopee; không thấy thì app cảnh báo và không tự bấm Lưu.
+6. App liệt kê các **thuộc tính bắt buộc** còn trống (Thương hiệu, Xuất xứ, Hạn sử dụng...). Bạn điền rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app chỉ tự bấm khi mọi bước đều xong và không còn thuộc tính bắt buộc trống.
+7. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp. (Nếu bạn bấm **Hủy** trên Shopee, trang cũng rời form: hãy kiểm tra lại trong danh sách sản phẩm.)
 
 ### Màn hình Theo dõi đăng (từ 0.4.0)
 

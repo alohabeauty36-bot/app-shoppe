@@ -89,6 +89,7 @@ DEFAULT_SETTINGS = {
     "check_before_open": "1",       # kiểm tra proxy trước khi mở
     "post_default_price": "",
     "post_default_stock": "",
+    "post_brand": "Trà Mộc Tâm",    # thương hiệu chọn trên Shopee, rỗng = không chọn
     "post_auto_save": "0",          # tự bấm nút lưu sau khi điền đủ
     "post_save_mode": "show",       # show: Lưu & Hiển thị | hide: Lưu & Ẩn
     "post_tabs_per_profile": "3",   # số tab đăng cùng lúc trên một profile
@@ -118,6 +119,7 @@ STEP_DEFS = [
     ("next", "Bấm Tiếp theo (sang bước 2)"),
     ("description", "Điền mô tả"),
     ("category", "Ngành hàng (Shopee gợi ý / bạn chọn)"),
+    ("brand", "Chọn thương hiệu"),
     ("attributes", "Thuộc tính bắt buộc (bạn điền)"),
     ("price", "Điền giá"),
     ("stock", "Điền kho hàng"),

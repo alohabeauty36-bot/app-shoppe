@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from app_shoppe.db import JOB_SAVED, STEP_OK, STEP_WAIT
+from app_shoppe.db import JOB_SAVED, STEP_OK, STEP_SKIP, STEP_WAIT, STEP_WARN
 from app_shoppe.shopee_poster import DEFAULT_CONFIG, PostOptions, PostPayload, ShopeePoster, _merge
 
 FIXTURE = Path(__file__).parent / "fixtures" / "shopee_form_2step.html"
@@ -29,7 +29,8 @@ async def _launch(p):
     pytest.skip("Không có trình duyệt cho Playwright")
 
 
-async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, plan=None, extra=None):
+async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, plan=None, extra=None,
+                    brand: str = ""):
     from playwright.async_api import async_playwright
 
     html = FIXTURE.read_text(encoding="utf-8")
@@ -53,7 +54,7 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, pla
         history.append((key, status, detail))
 
     poster = ShopeePoster(lambda j, s, n: reports.append((s, n)), on_step)
-    opts = PostOptions(auto_save=auto_save, wait_fields_minutes=0.5, watch_minutes=0.5, poll_sec=0.3)
+    opts = PostOptions(auto_save=auto_save, wait_fields_minutes=0.5, watch_minutes=0.5, poll_sec=0.3, brand=brand)
 
     async with async_playwright() as p:
         browser = await _launch(p)
@@ -101,7 +102,8 @@ def test_two_step_form_manual_save(tmp_path):
     assert saved == {"name": "Trà thảo mộc hoa cúc hộp 30 gói x 3g",
                      "description": "Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
                      "price": "125000", "stock": "50", "weight": "120", "w": "10", "l": "15", "h": "5",
-                     "sku": "TRA-01"}
+                     "sku": "TRA-01", "brand": ""}
+    assert any(k == "brand" and s == STEP_SKIP for k, s, d in history)
     assert reports[-1][0] == JOB_SAVED
 
 
@@ -161,3 +163,28 @@ def test_missing_images_blocks_auto_save(tmp_path):
     # Thiếu ảnh -> app không tự bấm Lưu, chờ người dùng xử lý.
     assert any(k == "save" and s == STEP_WAIT for k, s, d in history)
     assert not any(k == "save" and "Đã bấm Lưu" in d for k, s, d in history)
+
+
+def test_brand_from_suggestion_chip(tmp_path):
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "", auto_save=True, user_saves=True, brand="trà  mộc tâm"))
+    assert steps["brand"][0] == STEP_OK and "gợi ý" in steps["brand"][1], steps["brand"]
+    waits = [d for k, s, d in history if k == "attributes" and s == STEP_WAIT]
+    assert waits and "Xuất xứ" in waits[0] and "Thương hiệu" not in waits[0]
+    assert saved["brand"] == "Trà Mộc Tâm"
+
+
+def test_brand_by_search_when_no_chip(tmp_path):
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_brand_chips=1", auto_save=True, user_saves=True, brand="Trà Mộc Tâm"))
+    assert steps["brand"][0] == STEP_OK and "danh sách" in steps["brand"][1], steps["brand"]
+    assert saved["brand"] == "Trà Mộc Tâm"
+
+
+def test_brand_not_in_list_warns(tmp_path):
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_required_attrs=1", auto_save=True, user_saves=True, brand="Thương Hiệu Lạ"))
+    assert steps["brand"][0] == STEP_WARN and "Không thấy" in steps["brand"][1], steps["brand"]
+    # Có cảnh báo -> app không tự bấm Lưu, người dùng tự bấm.
+    assert not any(k == "save" and "Đã bấm Lưu" in d for k, s, d in history)
+    assert saved["brand"] == ""

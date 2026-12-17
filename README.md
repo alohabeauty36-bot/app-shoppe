@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.9.1.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.9.2.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -81,6 +81,23 @@ Trang Sản phẩm → chọn sản phẩm → **Xem thử ảnh**: xem trước
 ### 2. Nhập và kiểm tra
 
 Tab **Sản phẩm** → **Nhập Excel**. Cột "Kiểm tra" báo lỗi từng sản phẩm (thiếu ảnh, không đọc được trọng lượng, tên quá 120 ký tự...). Di chuột vào để xem chi tiết, nhấp đúp để sửa.
+
+### Cửa sổ Thêm / Sửa sản phẩm (từ 0.9.2)
+
+Cửa sổ chia thành **5 mục** ở cột trái, bấm để chuyển (hoặc **Tiếp theo / Quay lại**, **Alt+1…5**, **Ctrl+PgUp/PgDn**; **Ctrl+S** để lưu):
+
+| Mục | Gồm |
+|---|---|
+| Thông tin cơ bản | Tên (đếm ký tự /120), Mô tả (đếm cả Thành phần + Quy cách /3.000), Thành phần, Quy cách hộp |
+| Hình ảnh | Thư mục ảnh đại diện và thư mục ảnh sản phẩm, có **ảnh thu nhỏ**, số ảnh, nút mở thư mục, nút **Xem thử 9 ảnh với khung của shop** |
+| Vận chuyển | Trọng lượng, kích thước. Dòng dưới ô cho biết app hiểu thế nào (vd "0,5 kg" → 500 g; "10 x 15 x 5" → Rộng 10 × Dài 15 × Cao 5 cm) |
+| Giá & kho hàng | Giá, kho, SKU (gõ chữ vào ô Giá/Kho sẽ báo lỗi) |
+| Thông tin chi tiết | Thương hiệu, Xuất xứ (gõ vài chữ để chọn nhanh), Hạn sử dụng ("1 năm" → 12 tháng), Tên/Địa chỉ tổ chức chịu trách nhiệm sản xuất, đếm ký tự /80 |
+
+- Mỗi mục có **huy hiệu**: số thứ tự (chưa xem), **✓** (đủ), **n lưu ý** (vàng, vẫn đăng được), **n lỗi** (đỏ, phải sửa mới đăng được). Lỗi hiện ngay dưới đúng ô.
+- Sản phẩm mới: lỗi chỉ tô đỏ sau khi bạn đã gõ vào ô hoặc đã chuyển sang mục khác, nên form trống không đỏ cả trang.
+- Sửa sản phẩm đang lỗi (vd nhấp đúp từ cột "Kiểm tra"): cửa sổ mở thẳng tới mục có lỗi đầu tiên.
+- Chân cửa sổ luôn báo tổng: "Sẵn sàng đăng" hoặc "Còn n mục cần hoàn thành". Bấm Lưu khi còn lỗi: chọn **Vẫn lưu** hoặc **Sửa tiếp** (đưa về mục lỗi).
 
 ### 3. Đăng
 
@@ -224,6 +241,7 @@ app_shoppe/
   gui/update_dialog.py   hộp thoại Cập nhật, Giới thiệu
   gui/main_window.py, gui/dialogs.py   giao diện PySide6 (trang Profile)
   gui/products_tab.py, gui/product_dialogs.py, gui/history_tab.py, gui/posting.py   đăng sản phẩm
+  gui/product_editor.py  cửa sổ Thêm/Sửa sản phẩm chia 5 mục, kiểm tra trực tiếp khi gõ
 chrome-extension/   extension Chrome ghi thao tác (Manifest V3)
 tests/              pytest
 ```

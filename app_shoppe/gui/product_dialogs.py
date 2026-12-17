@@ -2,22 +2,18 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QFileDialog,
     QFormLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QSpinBox,
     QTableWidget,
@@ -26,8 +22,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..db import Database, Profile
-from ..products import NAME_MAX, Product, has_errors, list_images, normalize_folder, parse_int, validate
+from ..products import Product, has_errors, parse_int, validate
 from ..shopee_poster import PostOptions
+from .product_editor import ProductDialog  # noqa: F401  (Thêm/Sửa sản phẩm, chia mục)
 
 
 def _buttons(dialog, ok_text="Lưu") -> QDialogButtonBox:
@@ -36,172 +33,6 @@ def _buttons(dialog, ok_text="Lưu") -> QDialogButtonBox:
     b.button(QDialogButtonBox.StandardButton.Cancel).setText("Hủy")
     b.rejected.connect(dialog.reject)
     return b
-
-
-class ProductDialog(QDialog):
-    def __init__(self, parent, product: Product | None = None):
-        super().__init__(parent)
-        self.setWindowTitle("Sửa sản phẩm" if product else "Thêm sản phẩm")
-        self.setMinimumWidth(640)
-        self.original = product
-        self.result_product: Product | None = None
-
-        self.name = QLineEdit()
-        self.name_count = QLabel()
-        self.name.textChanged.connect(lambda t: self.name_count.setText(f"{len(t)}/{NAME_MAX}"))
-        name_row = QHBoxLayout()
-        name_row.addWidget(self.name, 1)
-        name_row.addWidget(self.name_count)
-
-        self.desc = QPlainTextEdit()
-        self.desc.setMinimumHeight(120)
-        self.ingredients = QPlainTextEdit()
-        self.ingredients.setFixedHeight(60)
-        self.pack = QLineEdit()
-        self.pack.setPlaceholderText("30 gói x 3 gam")
-
-        self.cover_folder = QLineEdit()
-        self.cover_folder.textChanged.connect(self._update_image_count)
-        browse_cover = QPushButton("Chọn...")
-        browse_cover.clicked.connect(lambda: self._browse(self.cover_folder, "Chọn thư mục ảnh đại diện"))
-        cover_row = QHBoxLayout()
-        cover_row.addWidget(self.cover_folder, 1)
-        cover_row.addWidget(browse_cover)
-
-        self.folder = QLineEdit()
-        self.folder.textChanged.connect(self._update_image_count)
-        browse = QPushButton("Chọn...")
-        browse.clicked.connect(lambda: self._browse(self.folder, "Chọn thư mục ảnh sản phẩm (8 ảnh)"))
-        self.image_count = QLabel()
-        self.image_count.setWordWrap(True)
-        folder_row = QHBoxLayout()
-        folder_row.addWidget(self.folder, 1)
-        folder_row.addWidget(browse)
-
-        self.weight = QLineEdit()
-        self.weight.setPlaceholderText("100 gam")
-        self.size = QLineEdit()
-        self.size.setPlaceholderText("10 x 15 x 5 (rộng x dài x cao, cm)")
-        self.price = QLineEdit()
-        self.price.setPlaceholderText("để trống nếu tự nhập trên Shopee")
-        self.stock = QLineEdit()
-        self.sku = QLineEdit()
-
-        # Thông tin chi tiết trên Shopee: app tự chọn/điền đúng các ô này khi đăng.
-        self.brand = QLineEdit()
-        self.brand.setPlaceholderText("vd Trà Mộc Tâm - để trống = dùng thương hiệu chung khi đăng")
-        self.origin = QLineEdit()
-        self.origin.setPlaceholderText("vd Việt Nam")
-        self.shelf_life = QLineEdit()
-        self.shelf_life.setPlaceholderText("vd 12 tháng (gõ 12 cũng được)")
-        self.maker_name = QLineEdit()
-        self.maker_name.setPlaceholderText("vd Công ty TNHH ...")
-        self.maker_address = QLineEdit()
-        self.maker_address.setPlaceholderText("tối đa 80 ký tự")
-        for edit in (self.brand, self.origin, self.shelf_life, self.maker_name, self.maker_address):
-            edit.setMaxLength(80)
-
-        form = QFormLayout()
-        form.addRow("Tên sản phẩm *", name_row)
-        form.addRow("Mô tả *", self.desc)
-        form.addRow("Thành phần", self.ingredients)
-        form.addRow("Quy cách hộp", self.pack)
-        form.addRow("Thư mục ảnh đại diện *", cover_row)
-        form.addRow("Thư mục ảnh sản phẩm *", folder_row)
-        form.addRow("", self.image_count)
-        form.addRow("Trọng lượng 1 hộp *", self.weight)
-        form.addRow("Kích thước hộp", self.size)
-        form.addRow("Giá (đ)", self.price)
-        form.addRow("Kho hàng", self.stock)
-        form.addRow("SKU", self.sku)
-        detail = QLabel("<b>Thông tin chi tiết trên Shopee</b> (app tự chọn trong danh sách của Shopee, "
-                        "chưa có thì tự thêm giá trị mới)")
-        detail.setWordWrap(True)
-        form.addRow(detail)
-        form.addRow("Thương hiệu", self.brand)
-        form.addRow("Xuất xứ", self.origin)
-        form.addRow("Hạn sử dụng", self.shelf_life)
-        form.addRow("Tên tổ chức chịu trách nhiệm sản xuất", self.maker_name)
-        form.addRow("Địa chỉ tổ chức chịu trách nhiệm sản xuất", self.maker_address)
-
-        buttons = _buttons(self)
-        buttons.accepted.connect(self._save)
-        layout = QVBoxLayout(self)
-        layout.addLayout(form)
-        layout.addWidget(buttons)
-
-        p = product or Product()
-        self.name.setText(p.name)
-        self.desc.setPlainText(p.description)
-        self.ingredients.setPlainText(p.ingredients)
-        self.pack.setText(p.pack_spec)
-        self.folder.setText(p.image_folder)
-        self.cover_folder.setText(p.cover_folder)
-        self.weight.setText(p.weight_text)
-        self.size.setText(p.size_text)
-        self.price.setText("" if p.price is None else str(p.price))
-        self.stock.setText("" if p.stock is None else str(p.stock))
-        self.sku.setText(p.sku)
-        self.brand.setText(p.brand)
-        self.origin.setText(p.origin)
-        self.shelf_life.setText(p.shelf_life)
-        self.maker_name.setText(p.maker_name)
-        self.maker_address.setText(p.maker_address)
-        self.name_count.setText(f"{len(p.name)}/{NAME_MAX}")
-        self._update_image_count()
-
-    def _browse(self, edit: QLineEdit, title: str) -> None:
-        d = QFileDialog.getExistingDirectory(self, title, edit.text())
-        if d:
-            edit.setText(str(Path(d)))
-
-    def _update_image_count(self) -> None:
-        if not hasattr(self, "cover_folder") or not hasattr(self, "folder"):
-            return
-        parts = []
-        for label, edit in (("Ảnh đại diện", self.cover_folder), ("Ảnh sản phẩm", self.folder)):
-            folder = normalize_folder(edit.text())
-            if not folder:
-                continue
-            if not Path(folder).is_dir():
-                parts.append(f"{label}: ⚠ không thấy thư mục")
-            else:
-                parts.append(f"{label}: {len(list_images(folder))} ảnh .jpg/.png")
-        parts.append("Mỗi lần đăng: 1 ảnh đại diện ngẫu nhiên + 8 ảnh sản phẩm ngẫu nhiên (cần ≥ 8 ảnh).")
-        self.image_count.setText(" | ".join(parts[:-1]) + ("\n" if len(parts) > 1 else "") + parts[-1])
-
-    def _save(self) -> None:
-        p = self.original or Product()
-        p.name = self.name.text().strip()
-        p.description = self.desc.toPlainText().strip()
-        p.ingredients = self.ingredients.toPlainText().strip()
-        p.pack_spec = self.pack.text().strip()
-        p.image_folder = normalize_folder(self.folder.text())
-        p.cover_folder = normalize_folder(self.cover_folder.text())
-        p.weight_text = self.weight.text().strip()
-        p.size_text = self.size.text().strip()
-        p.price = parse_int(self.price.text())
-        p.stock = parse_int(self.stock.text())
-        p.sku = self.sku.text().strip()
-        p.brand = self.brand.text().strip()
-        p.origin = self.origin.text().strip()
-        p.shelf_life = self.shelf_life.text().strip()
-        p.maker_name = self.maker_name.text().strip()
-        p.maker_address = self.maker_address.text().strip()
-        if not p.name:
-            QMessageBox.warning(self, "Thiếu thông tin", "Hãy nhập tên sản phẩm.")
-            return
-        issues = validate(p)
-        errors = [i.message for i in issues if i.level == "error"]
-        if errors:
-            box = QMessageBox.question(
-                self, "Sản phẩm còn lỗi",
-                "Sản phẩm sẽ chưa đăng được cho đến khi sửa:\n- " + "\n- ".join(errors) + "\n\nVẫn lưu?",
-            )
-            if box != QMessageBox.StandardButton.Yes:
-                return
-        self.result_product = p
-        self.accept()
 
 
 class PostDialog(QDialog):

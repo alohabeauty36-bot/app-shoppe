@@ -83,6 +83,12 @@ _ICONS = {
     "github": '<path d="M9 19c-4 1.5-4-2-6-2.5M15 21v-3.5a3 3 0 0 0-1-2.5c3 0 6-1.5 6-6.5a5 5 0 0 0-1.3-3.5'
               ' 4.7 4.7 0 0 0-.1-3.5s-1.2-.3-3.6 1.3a12.3 12.3 0 0 0-6.4 0C6.2 2.2 5 2.5 5 2.5a4.7 4.7 0 0 0-.1 3.5'
               'A5 5 0 0 0 3.6 9.5c0 5 3 6.5 6 6.5a3 3 0 0 0-1 2.5V21"/>',
+    "tag": '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+    "truck": '<path d="M2 6h12v10H2zM14 10h4l3 3v3h-7z"/><circle cx="6.5" cy="17.5" r="1.8"/>'
+             '<circle cx="17.5" cy="17.5" r="1.8"/>',
+    "list": '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+    "chevron_left": '<path d="M15 5l-7 7 7 7"/>',
+    "chevron_right": '<path d="M9 5l7 7-7 7"/>',
     "users": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
 }
 _cache: dict[tuple[str, str, int], QIcon] = {}
@@ -319,6 +325,49 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 
 QTextBrowser {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 6px; }}
 #Muted {{ color: {MUTED}; }}
+
+/* ---- hộp thoại Thêm/Sửa sản phẩm: cột mục bên trái + trang nội dung */
+#EditorHeader {{ background: {SURFACE}; border-bottom: 1px solid {BORDER}; }}
+#EditorTitle {{ font-size: 17px; font-weight: 700; }}
+#EditorSubtitle {{ color: {MUTED}; font-size: 12px; }}
+#EditorFooter {{ background: {SURFACE}; border-top: 1px solid {BORDER}; }}
+#SectionNav {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
+QPushButton#SectionButton {{
+    background: transparent; border: none; border-radius: 8px; padding: 0; text-align: left;
+    min-height: 56px; max-height: 56px;
+}}
+QPushButton#SectionButton:hover {{ background: #F6F7F9; }}
+QPushButton#SectionButton:checked {{ background: {PRIMARY_SOFT}; }}
+QPushButton#SectionButton:focus {{ outline: none; }}
+#SectionTitle {{ font-weight: 600; background: transparent; }}
+#SectionTitle[active="true"] {{ color: {PRIMARY}; }}
+#SectionSub {{ color: {MUTED}; font-size: 11px; background: transparent; }}
+#SectionMark {{ background: {PRIMARY}; border-radius: 2px; }}
+#NavStatus {{ border-radius: 9px; padding: 1px 7px; font-size: 10px; font-weight: 700; background: transparent; }}
+#NavStatus[kind="todo"] {{ background: #F1F2F5; color: {MUTED}; }}
+#NavStatus[kind="error"] {{ background: {PILLS["danger"][1]}; color: {PILLS["danger"][0]}; }}
+#NavStatus[kind="warn"] {{ background: {PILLS["warning"][1]}; color: {PILLS["warning"][0]}; }}
+#NavStatus[kind="ok"] {{ background: {PILLS["success"][1]}; color: {PILLS["success"][0]}; }}
+#PageCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
+#PageTitle2 {{ font-size: 15px; font-weight: 700; }}
+#PageDesc {{ color: {MUTED}; }}
+#FieldLabel {{ color: #3B4252; font-weight: 600; }}
+#Required {{ color: {PRIMARY}; font-weight: 700; }}
+#FieldHint {{ color: {MUTED}; font-size: 11px; }}
+#FieldHint[kind="error"] {{ color: {PILLS["danger"][0]}; }}
+#FieldHint[kind="warn"] {{ color: {PILLS["warning"][0]}; }}
+#FieldHint[kind="ok"] {{ color: {PILLS["success"][0]}; }}
+#IssueBox {{ border-radius: 8px; padding: 8px 12px; }}
+#IssueBox[kind="error"] {{ background: {PILLS["danger"][1]}; color: {PILLS["danger"][0]}; }}
+#IssueBox[kind="warn"] {{ background: {PILLS["warning"][1]}; color: {PILLS["warning"][0]}; }}
+#InfoBox {{ background: #F6F7F9; border: 1px solid {BORDER}; border-radius: 8px; padding: 8px 12px; color: #4B5563; }}
+#SubCard {{ background: #FBFBFC; border: 1px solid {BORDER}; border-radius: 8px; }}
+#SubCardTitle {{ font-weight: 600; }}
+#Thumb {{ background: #F1F2F5; border: 1px solid {BORDER}; border-radius: 6px; color: {MUTED}; font-size: 11px; }}
+#FooterStatus {{ font-weight: 600; }}
+#FooterStatus[kind="error"] {{ color: {PILLS["danger"][0]}; }}
+#FooterStatus[kind="warn"] {{ color: {PILLS["warning"][0]}; }}
+#FooterStatus[kind="ok"] {{ color: {PILLS["success"][0]}; }}
 #EmptyTitle {{ font-size: 16px; font-weight: 700; color: {TEXT}; }}
 #EmptyText {{ color: {MUTED}; }}
 """
@@ -348,5 +397,14 @@ def apply(app: QApplication) -> None:
 
 def mark_primary(widget) -> None:
     widget.setProperty("primary", True)
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+
+
+def set_kind(widget, prop: str, value) -> None:
+    """Đổi một thuộc tính dùng trong stylesheet (vd kind="error") và vẽ lại ngay."""
+    if widget.property(prop) == value:
+        return
+    widget.setProperty(prop, value)
     widget.style().unpolish(widget)
     widget.style().polish(widget)

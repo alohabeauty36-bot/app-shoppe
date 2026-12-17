@@ -100,6 +100,9 @@ def normalize_shelf_life(text: str) -> str:
 class Issue:
     level: str  # "error" | "warn"
     message: str
+    # Ô liên quan, để giao diện đưa lỗi về đúng tab: name, description, cover, gallery,
+    # weight, size, price, stock, attributes
+    field: str = ""
 
 
 @dataclass
@@ -228,33 +231,34 @@ def validate(product: Product, default_price: int | None = None,
     issues: list[Issue] = []
     name = product.name.strip()
     if not name:
-        issues.append(Issue("error", "Thiếu tên sản phẩm"))
+        issues.append(Issue("error", "Thiếu tên sản phẩm", field="name"))
     elif len(name) > NAME_MAX:
-        issues.append(Issue("error", f"Tên dài {len(name)} ký tự (thường tối đa {NAME_MAX})"))
+        issues.append(Issue("error", f"Tên dài {len(name)} ký tự (thường tối đa {NAME_MAX})", field="name"))
     elif len(name) < NAME_MIN:
-        issues.append(Issue("warn", f"Tên ngắn ({len(name)} ký tự)"))
+        issues.append(Issue("warn", f"Tên ngắn ({len(name)} ký tự)", field="name"))
 
     desc = product.full_description()
     if not product.description.strip():
-        issues.append(Issue("error", "Thiếu mô tả sản phẩm"))
+        issues.append(Issue("error", "Thiếu mô tả sản phẩm", field="description"))
     elif len(desc) > DESC_MAX:
-        issues.append(Issue("error", f"Mô tả (gồm thành phần, quy cách) dài {len(desc)} ký tự, tối đa {DESC_MAX}"))
+        issues.append(Issue("error", f"Mô tả (gồm thành phần, quy cách) dài {len(desc)} ký tự, tối đa {DESC_MAX}",
+                            field="description"))
 
     covers: list[Path] = []
     if not product.cover_folder:
-        issues.append(Issue("error", "Thiếu thư mục ảnh đại diện"))
+        issues.append(Issue("error", "Thiếu thư mục ảnh đại diện", field="cover"))
     elif not Path(product.cover_folder).is_dir():
-        issues.append(Issue("error", f"Không thấy thư mục ảnh đại diện: {product.cover_folder}"))
+        issues.append(Issue("error", f"Không thấy thư mục ảnh đại diện: {product.cover_folder}", field="cover"))
     else:
         covers = product.cover_images()
         if not covers:
-            issues.append(Issue("error", "Thư mục ảnh đại diện không có ảnh .jpg/.png"))
+            issues.append(Issue("error", "Thư mục ảnh đại diện không có ảnh .jpg/.png", field="cover"))
 
     gallery: list[Path] = []
     if not product.image_folder:
-        issues.append(Issue("error", "Thiếu thư mục ảnh sản phẩm"))
+        issues.append(Issue("error", "Thiếu thư mục ảnh sản phẩm", field="gallery"))
     elif not Path(product.image_folder).is_dir():
-        issues.append(Issue("error", f"Không thấy thư mục ảnh sản phẩm: {product.image_folder}"))
+        issues.append(Issue("error", f"Không thấy thư mục ảnh sản phẩm: {product.image_folder}", field="gallery"))
     else:
         gallery = product.images()
         same = bool(covers) and Path(product.cover_folder).resolve() == Path(product.image_folder).resolve()
@@ -262,25 +266,27 @@ def validate(product: Product, default_price: int | None = None,
         if usable < GALLERY_NEED:
             need = GALLERY_NEED + (1 if same else 0)
             issues.append(Issue("error", f"Thư mục ảnh sản phẩm có {len(gallery)} ảnh, cần ít nhất {need} "
-                                         f"để đăng đủ 9 ảnh"))
+                                         f"để đăng đủ 9 ảnh", field="gallery"))
     for label, value in product.shopee_attributes().items():
         if len(value) > ATTR_MAX:
-            issues.append(Issue("warn", f"{label} dài {len(value)} ký tự, Shopee chỉ cho nhập tối đa {ATTR_MAX}"))
+            issues.append(Issue("warn", f"{label} dài {len(value)} ký tự, Shopee chỉ cho nhập tối đa {ATTR_MAX}",
+                                field="attributes"))
     empty = sorted({i.name for i in covers + gallery if i.stat().st_size == 0})
     if empty:
-        issues.append(Issue("error", "Ảnh rỗng: " + ", ".join(empty[:5])))
+        issues.append(Issue("error", "Ảnh rỗng: " + ", ".join(empty[:5]), field="gallery"))
 
     if product.weight_grams is None:
-        issues.append(Issue("error", f"Không đọc được trọng lượng: {product.weight_text!r}"))
+        issues.append(Issue("error", f"Không đọc được trọng lượng: {product.weight_text!r}", field="weight"))
     if product.size_text and product.dimensions_cm is None:
-        issues.append(Issue("warn", f"Không đọc được kích thước: {product.size_text!r} (sẽ bỏ trống)"))
+        issues.append(Issue("warn", f"Không đọc được kích thước: {product.size_text!r} (sẽ bỏ trống)",
+                            field="size"))
     elif not product.size_text:
-        issues.append(Issue("warn", "Chưa có kích thước hộp"))
+        issues.append(Issue("warn", "Chưa có kích thước hộp", field="size"))
 
     if product.price is None and not default_price:
-        issues.append(Issue("warn", "Chưa có giá - bạn sẽ tự nhập trên Shopee"))
+        issues.append(Issue("warn", "Chưa có giá - bạn sẽ tự nhập trên Shopee", field="price"))
     if product.stock is None and not default_stock:
-        issues.append(Issue("warn", "Chưa có số lượng kho - bạn sẽ tự nhập trên Shopee"))
+        issues.append(Issue("warn", "Chưa có số lượng kho - bạn sẽ tự nhập trên Shopee", field="stock"))
     return issues
 
 

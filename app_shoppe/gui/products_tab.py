@@ -287,8 +287,12 @@ class ProductsTab(QWidget):
             prod.write_template(path)
             self.main.status(f"Đã lưu file mẫu: {path}")
 
+    def _profiles_for_preview(self) -> list:
+        """Danh sách shop cho nút "Xem thử 9 ảnh" trong hộp thoại sản phẩm."""
+        return sorted(self.main.profiles.values(), key=lambda p: (p.group_name, p.name))
+
     def add_product(self) -> None:
-        dlg = ProductDialog(self)
+        dlg = ProductDialog(self, profiles=self._profiles_for_preview())
         if dlg.exec() and dlg.result_product:
             self.db.add_product(dlg.result_product)
             self.refresh()
@@ -297,7 +301,7 @@ class ProductsTab(QWidget):
         ids = self.selected_ids()
         if len(ids) != 1:
             return
-        dlg = ProductDialog(self, self.db.get_product(ids[0]))
+        dlg = ProductDialog(self, self.db.get_product(ids[0]), self._profiles_for_preview())
         if dlg.exec() and dlg.result_product:
             self.db.update_product(dlg.result_product)
             self.refresh()

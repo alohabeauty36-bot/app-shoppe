@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.10.1.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.10.2.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -26,6 +26,7 @@ Cột trái → **Cập nhật**. App kiểm tra GitHub, cho xem bản mới có
 - **Không đụng tới** thư mục `data` (profile, đăng nhập Shopee, sản phẩm, lịch sử) và `.runtime`.
 - Mỗi lần mở app (và mỗi 6 giờ) app tự kiểm tra bản mới; có bản mới thì nút ở cột trái đổi thành **Có bản mới** kèm chấm xanh. Tắt tự kiểm tra trong hộp thoại Cập nhật.
 - Không cho cập nhật khi đang có lượt đăng sản phẩm chạy dở.
+- Trước khi báo **Có bản mới**, app so từng file trên máy với GitHub: file đã giống hệt thì coi là bản mới nhất (từ 0.10.2; sửa lỗi thư mục app có `.git` cũ nên cập nhật xong vẫn báo có bản mới).
 - Đang dùng bản mới nhất vẫn có nút **Cài lại bản mới nhất** (sửa khi lỡ xóa/sửa hỏng file).
 - Bản **.exe** (PyInstaller) cập nhật theo **Release** mới nhất trên GitHub (đẩy tag `v...` mới có Release). File .exe đang chạy không ghi đè được nên app tải sẵn, thoát, rồi một script chép đè và mở lại.
 - Bản 0.6.0 trở về trước chưa có nút này: tải ZIP 0.7.0 về giải nén đè lên thư mục app **một lần** (giữ nguyên thư mục `data` và `.runtime`), từ đó về sau chỉ cần bấm nút.

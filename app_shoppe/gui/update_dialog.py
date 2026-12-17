@@ -181,7 +181,7 @@ class UpdateDialog(QDialog):
         lay.addWidget(self.auto_check)
         lay.addLayout(buttons)
 
-        cur = updater.current_commit()
+        cur = (updater.known_commits() or [""])[0]
         self.cur_label.setText(f"<b>{__version__}</b>" + (f" &nbsp;<span style='color:{theme.MUTED}'>"
                                                           f"({cur[:7]})</span>" if cur else ""))
         if info is not None:

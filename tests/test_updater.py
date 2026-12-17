@@ -219,13 +219,34 @@ def _commits(*shas):
 
 def test_check_source_known_commit(tmp_path):
     updater.write_state(tmp_path, commit="b" * 40)
+    (tmp_path / "run.py").write_bytes(b"old\n")
+    tree = {"tree": [{"path": "run.py", "type": "blob", "sha": updater.git_blob_sha(b"new\n")}]}
     s = FakeSession({"/commits": FakeResp(_commits("c" * 40, "d" * 40, "b" * 40, "a" * 40)),
-                     "__init__.py": FakeResp(text='__version__ = "9.9.9"')})
+                     "__init__.py": FakeResp(text='__version__ = "9.9.9"'), "/git/trees/": FakeResp(tree)})
     info = updater.check_for_update(tmp_path, s, mode="source")
     assert info.available and info.latest_version == "9.9.9"
     assert info.changes == ["Thay đổi ccc", "Thay đổi ddd"]
     assert info.download_url.endswith("/" + "c" * 40)
-    assert not any("/git/trees" in c for c in s.calls)
+    assert info.note == ""
+
+
+def test_check_source_stale_git_folder_after_update(tmp_path):
+    """App là bản git clone, đã cập nhật bằng nút trong app: .git còn commit cũ nhưng file đã mới."""
+    git = tmp_path / ".git"
+    (git / "refs" / "heads").mkdir(parents=True)
+    (git / "HEAD").write_text("ref: refs/heads/main\n")
+    (git / "refs" / "heads" / "main").write_text("a" * 40 + "\n")
+    (tmp_path / "run.py").write_bytes(b"new\n")
+    tree = {"tree": [{"path": "run.py", "type": "blob", "sha": updater.git_blob_sha(b"new\n")}]}
+    s = FakeSession({"/commits": FakeResp(_commits("c" * 40, "a" * 40)), "__init__.py": FakeResp(text=""),
+                     "/git/trees/": FakeResp(tree)})
+    updater.write_state(tmp_path, commit="c" * 40)       # ghi lúc cài bản mới qua nút Cập nhật
+    info = updater.check_for_update(tmp_path, s, mode="source")
+    assert not info.available and not any("/git/trees" in c for c in s.calls)
+
+    (tmp_path / updater.STATE_FILE).unlink()               # không có ghi chép: so file, file giống -> không báo
+    info = updater.check_for_update(tmp_path, s, mode="source")
+    assert not info.available and info.current_commit == "c" * 40
 
 
 def test_check_source_up_to_date(tmp_path):

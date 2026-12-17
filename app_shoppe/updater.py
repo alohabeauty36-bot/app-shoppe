@@ -166,6 +166,21 @@ def current_commit(app_dir: Path | None = None) -> str:
     return str(read_state(app_dir).get("commit", ""))
 
 
+def known_commits(app_dir: Path | None = None) -> list[str]:
+    """Các commit có thể là bản trên máy: commit ghi lúc cài qua nút Cập nhật, và commit của .git.
+
+    Thư mục app là bản git clone mà cập nhật bằng nút trong app thì .git vẫn trỏ commit cũ
+    (nút Cập nhật không đụng .git), nên phải xét cả hai.
+    """
+    app_dir = app_dir or paths.app_dir()
+    out = []
+    for c in (str(read_state(app_dir).get("commit", "")),
+              _git_head(app_dir) if (app_dir / ".git").exists() else ""):
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
 def _is_protected(rel: str) -> bool:
     parts = Path(rel).parts
     return not parts or parts[0] in PROTECTED_TOP or "__pycache__" in parts or rel == STATE_FILE \
@@ -243,32 +258,36 @@ def _check_source(app_dir: Path, session: requests.Session) -> UpdateInfo:
     latest = commits[0]
     sha = latest["sha"]
     date = (latest.get("commit", {}).get("committer") or {}).get("date", "")
-    local = current_commit(app_dir)
+    knowns = known_commits(app_dir)
+    local = sha if sha in knowns else (knowns[0] if knowns else "")
     info = UpdateInfo(
         mode="source", available=False, current_version=__version__, current_commit=local,
         latest_version=_remote_version(session, sha) or "?", latest_ref=sha, latest_date=date,
         download_url=f"{CODELOAD}/{sha}",
     )
-    messages = []
-    for c in commits:
-        if local and c["sha"] == local:
-            break
-        messages.append(_first_line(c.get("commit", {}).get("message", "")))
-    if local:
-        info.available = local != sha
-        info.changes = messages if info.available else []
-        if info.available and len(messages) == len(commits):
-            info.note = "Bản trên máy đã cũ hơn 30 lần thay đổi."
+    if local == sha:
         return info
 
-    # Chưa biết bản trên máy là commit nào (vd tải ZIP bằng tay): so từng file với GitHub.
+    messages = []
+    found = False
+    for c in commits:
+        if c["sha"] in knowns:
+            found = True
+            break
+        messages.append(_first_line(c.get("commit", {}).get("message", "")))
+
+    # Commit trên máy khác bản mới nhất, hoặc chưa biết (vd tải ZIP bằng tay, .git cũ):
+    # so từng file với GitHub rồi mới báo có bản mới, để không báo nhầm khi file đã giống hệt.
     tree = _get(session, f"{API}/git/trees/{sha}", params={"recursive": "1"}).json()
     diffs = local_differences(app_dir, tree.get("tree", []))
     info.changed_files = len(diffs)
     info.available = bool(diffs)
     if info.available:
-        info.changes = messages[:10]
-        info.note = f"{len(diffs)} file trên máy khác bản mới nhất."
+        info.changes = messages if found else messages[:10]
+        if not found:
+            info.note = f"{len(diffs)} file trên máy khác bản mới nhất."
+            if knowns and len(messages) == len(commits):
+                info.note = "Bản trên máy đã cũ hơn 30 lần thay đổi. " + info.note
     else:
         write_state(app_dir, commit=sha, version=info.latest_version)
         info.current_commit = sha

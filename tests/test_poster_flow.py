@@ -267,6 +267,18 @@ def test_certificate_popup_filled_and_confirmed(tmp_path):
     assert reports[-1][0] == JOB_SAVED  # đủ chứng từ -> app tự bấm Lưu
 
 
+def test_certificate_waits_for_green_upload_bar(tmp_path):
+    # Bộ đếm (n/3) tăng ngay nhưng thanh xanh chạy 6 giây: app phải chờ thanh xanh mất rồi mới Xác nhận.
+    files = _cert_files(tmp_path, ("a.pdf", "b.jpg", "c.png"))
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_required_attrs=1&cert_upload_ms=6000", auto_save=True, user_saves=False,
+                  cert=("HD-9", files)))
+    assert steps["certificate"][0] == STEP_OK, steps["certificate"]
+    assert "3 tệp đã tải xong" in steps["certificate"][1]
+    assert saved["cert"]["files"] == 3
+    assert reports[-1][0] == JOB_SAVED
+
+
 def test_certificate_missing_files_not_opened(tmp_path):
     reports, steps, history, saved = asyncio.run(
         _run_flow(tmp_path, "?no_required_attrs=1", auto_save=True, user_saves=True,

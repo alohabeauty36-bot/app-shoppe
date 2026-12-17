@@ -121,7 +121,15 @@ DEFAULT_CONFIG: dict = {
         "upload_button_text": "Tải tệp lên",
         "forever_text": "Có hiệu lực vĩnh viễn",
         "confirm_text": "Xác nhận",
-        "upload_wait_sec": 90,
+        "upload_wait_sec": 120,
+        # Mỗi tệp là một .file-item. Đang tải: có thanh xanh (.eds-progress trong .file-item-uploading-info);
+        # tải xong: thanh xanh mất và hiện các nút thao tác (.file-item-action). Bộ đếm "(n/3)" tăng NGAY
+        # khi chọn tệp, trước khi tải xong, nên không dùng bộ đếm để biết đã xong.
+        "file_item_selector": ".file-item",
+        "uploading_selector": ".file-item-uploading-info",   # có trong trang = còn đang tải (xong thì bị gỡ)
+        "progress_selector": ".eds-progress",                  # thanh xanh
+        "file_done_selector": ".file-item-action",
+        "file_failed_pattern": r"thất bại|lỗi|không thành công|failed|error",
     },
     # Các ô Thông tin chi tiết (học từ trang thật 12/2026). Ô chọn: có nút gợi ý dưới ô, hoặc mở
     # danh sách, gõ tìm, bấm đúng tên; chưa có thì "+ Thêm thuộc tính mới", gõ, bấm ✓. Danh sách hiện
@@ -937,25 +945,19 @@ class FieldFiller:
                 m = re.search(r"\((\d+)\s*/\s*\d+\)", await counter_btn.first.inner_text())
                 return int(m.group(1)) if m else None
 
+            items = modal.locator(spec["file_item_selector"])
+            before_items = await items.count()
             before = await uploaded() or 0
-            if before >= len(files):
-                done.append(f"{before} tệp đã có")
+            if max(before, before_items) >= len(files):
+                done.append(f"{max(before, before_items)} tệp đã có")
             else:
                 await up.first.set_input_files(files)
-                deadline = loop.time() + float(spec.get("upload_wait_sec", 90))
-                count = before
-                while loop.time() < deadline:
-                    count = await uploaded()
-                    if count is not None and count >= len(files):
-                        break
-                    await asyncio.sleep(1.0)
-                await asyncio.sleep(1.5)  # chờ Shopee tải xong tệp cuối
-                if count is not None and count >= len(files):
-                    done.append(f"{count} tệp")
-                elif count is None:
-                    done.append(f"đã chọn {len(files)} tệp (không đọc được bộ đếm)")
+                want = min(3, before_items + len(files))
+                status, detail = await self._wait_cert_uploads(modal, want)
+                if status == "ok":
+                    done.append(detail)
                 else:
-                    problems.append(f"Shopee mới nhận {count}/{len(files)} tệp")
+                    problems.append(detail)
         else:
             problems.append("không thấy nút Tải tệp lên")
 
@@ -975,7 +977,11 @@ class FieldFiller:
         if problems:
             return "missing", ("Chưa bấm Xác nhận vì " + "; ".join(problems)
                                + (". Đã làm: " + ", ".join(done) if done else ""))
-        # 4) Đủ thông tin -> Xác nhận
+        # 4) Đủ thông tin -> Xác nhận (kiểm tra lại lần cuối: không còn thanh loading xanh)
+        if await self.cert_uploading(modal):
+            status, detail = await self._wait_cert_uploads(modal, await modal.locator(spec["file_item_selector"]).count())
+            if status != "ok":
+                return "missing", "Chưa bấm Xác nhận vì " + detail
         await modal.get_by_role("button", name=spec["confirm_text"], exact=True).click()
         for _ in range(30):
             if not await self.page.locator(spec["modal_selector"]).filter(has_text=spec["modal_title"]).count():
@@ -988,6 +994,51 @@ class FieldFiller:
         except Exception:  # noqa: BLE001
             pass
         return "missing", "Đã bấm Xác nhận nhưng popup chưa đóng" + (f": {err}" if err else "")
+
+    async def cert_uploading(self, modal) -> int:
+        """Số tệp còn đang tải trong popup Chứng từ (khối đang tải còn trong trang, hoặc thanh xanh còn hiện)."""
+        spec = self.cfg["certificate"]
+        n = await modal.locator(spec["uploading_selector"]).count()
+        if n:
+            return n
+        loc = modal.locator(spec.get("progress_selector", ".eds-progress"))
+        for i in range(await loc.count()):
+            try:
+                if await loc.nth(i).is_visible():
+                    n += 1
+            except Exception:  # noqa: BLE001
+                continue
+        return n
+
+    async def _wait_cert_uploads(self, modal, want: int) -> tuple[str, str]:
+        """Chờ đủ `want` tệp và thanh loading xanh của mọi tệp biến mất. Trả về (ok | missing, mô tả)."""
+        spec = self.cfg["certificate"]
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + float(spec.get("upload_wait_sec", 120))
+        items = modal.locator(spec["file_item_selector"])
+        finished = modal.locator(f'{spec["file_item_selector"]} {spec["file_done_selector"]}')
+        failed_re = re.compile(spec["file_failed_pattern"], re.IGNORECASE)
+        await asyncio.sleep(0.8)  # chờ Shopee vẽ dòng tệp và thanh xanh
+        idle_since = None
+        while loop.time() < deadline:
+            n_items, busy, n_done = await items.count(), await self.cert_uploading(modal), await finished.count()
+            n_failed = await items.filter(has_text=failed_re).count()
+            if n_failed:
+                return "missing", f"Shopee báo tải tệp lỗi ({n_failed} tệp)"
+            if n_items >= want and busy == 0 and n_done >= want:
+                return "ok", f"{n_items} tệp đã tải xong"
+            # Giao diện khác (không có nút thao tác): coi là xong khi đủ tệp và không còn thanh xanh 2 giây liền.
+            if n_items >= want and busy == 0:
+                idle_since = idle_since or loop.time()
+                if loop.time() - idle_since >= 2.0:
+                    return "ok", f"{n_items} tệp đã tải xong"
+            else:
+                idle_since = None
+            await asyncio.sleep(0.5)
+        busy = await self.cert_uploading(modal)
+        if busy:
+            return "missing", f"Tài liệu vẫn đang tải (thanh xanh chưa mất) sau {spec.get('upload_wait_sec', 120)} giây"
+        return "missing", f"Shopee mới nhận {await items.count()}/{want} tệp"
 
     async def required_attributes(self) -> list[dict] | None:
         sel = self.cfg.get("attributes_selector") or ""

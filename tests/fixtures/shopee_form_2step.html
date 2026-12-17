@@ -3,7 +3,8 @@
      bước 1 = ảnh + ảnh bìa + tên + nút "Tiếp theo"; bước 2 = ngành hàng, thuộc tính, mô tả, bán hàng, vận chuyển. -->
 <html lang="vi">
 <head><meta charset="utf-8"><title>Shopee - Kênh Người bán</title>
-<style>.hidden{display:none} .edit-row{margin:8px 0} button[disabled]{opacity:.4}</style></head>
+<style>.hidden{display:none} .eds-progress{height:6px;width:380px;background:#eee}
+  .eds-progress-bar{height:6px;width:45%;background:#2ecc71} .edit-row{margin:8px 0} button[disabled]{opacity:.4}</style></head>
 <body>
 <div id="step1">
   <div class="edit-row"><div class="edit-label">* Hình ảnh sản phẩm</div>
@@ -63,7 +64,8 @@
   <div class="eds-form-item"><label class="eds-form-item__label">Tài liệu Giấy phép</label>
     <div class="eds-form-item__content"><div class="upload-file certification-proof"><div class="eds-upload">
       <input type="file" class="eds-upload__input" accept=".jpg, .jpeg, .png, .pdf" multiple id="certFile" style="display:none">
-      <button type="button" class="eds-button eds-button--normal" id="certUp">Tải tệp lên (0/3)</button></div></div></div></div>
+      <button type="button" class="eds-button eds-button--normal" id="certUp">Tải tệp lên (0/3)</button></div>
+      <div id="certList"></div></div></div></div>
   <div class="eds-form-item"><label class="eds-form-item__label">Ngày hết hạn</label>
     <div class="eds-form-item__content"><div class="expiry-date-options">
       <label class="eds-radio"><input type="radio" class="eds-radio__input" name="certExp" value="1" id="certForever"> Có hiệu lực vĩnh viễn</label>
@@ -182,13 +184,27 @@
   let certCount = 0;
   $('certOpen').addEventListener('click', () => $('certModal').classList.remove('hidden'));
   $('certUp').addEventListener('click', () => $('certFile').click());
+  // Như trang thật: bộ đếm (n/3) tăng NGAY, còn từng tệp có thanh loading xanh tới khi tải xong.
+  const CERT_UPLOAD_MS = Number(params.get('cert_upload_ms') || 2500);
+  window.certUploading = 0;
   $('certFile').addEventListener('change', e => {
-    const n = e.target.files.length; window.certFileNames = [...e.target.files].map(f => f.name);
-    setTimeout(() => { certCount = Math.min(3, certCount + n); $('certUp').textContent = `Tải tệp lên (${certCount}/3)`; }, 800);
+    const files = [...e.target.files].slice(0, 3 - certCount);
+    window.certFileNames = (window.certFileNames || []).concat(files.map(f => f.name));
+    certCount += files.length; $('certUp').textContent = `Tải tệp lên (${certCount}/3)`;
+    files.forEach((f, i) => {
+      const item = el('div', 'file-item'); const main = el('div', 'file-item-main'); const info = el('div', 'file-item-info');
+      info.appendChild(el('div', 'filename', f.name)); main.appendChild(info); item.appendChild(main);
+      const up = el('div', 'file-item-uploading-info'); const bar = el('div', 'eds-progress text-hide progress');
+      bar.appendChild(el('div', 'eds-progress-bar')); up.appendChild(bar); item.appendChild(up);
+      $('certList').appendChild(item); window.certUploading++;
+      setTimeout(() => { up.remove(); main.appendChild(el('div', 'file-item-action', '👁 ⬇ 🗑')); window.certUploading--; },
+                 CERT_UPLOAD_MS + i * 300);
+    });
   });
   $('certCancel').addEventListener('click', () => $('certModal').classList.add('hidden'));
   $('certOk').addEventListener('click', () => {
     const num = $('certNum').value.trim();
+    if (window.certUploading) { window.certConfirmedWhileUploading = true; $('certErr').textContent = 'Tệp đang được tải lên'; return; }
     if (!num || !certCount || !$('certForever').checked) { $('certErr').textContent = 'Vui lòng điền đầy đủ thông tin'; return; }
     window.certData = {number: num, files: certCount, names: window.certFileNames, forever: true};
     $('certShow').textContent = `Số chứng từ: ${num} · ${certCount} tệp · Vĩnh viễn`;

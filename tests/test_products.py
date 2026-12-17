@@ -343,3 +343,49 @@ def test_old_database_gets_product_line_from_name(tmp_path):
     con.close()
     db = Database(path)
     assert [p.product_line for p in db.list_products()] == ["Cà phê", "Khác"]
+
+
+def test_shop_posts_log_survives_history_clear(tmp_path):
+    import csv
+
+    from app_shoppe.db import JOB_EXISTS, LOG_FILE, SHOP_EXISTS, SHOP_POSTED
+
+    db = Database(tmp_path / "app.db")
+    a = db.add_product(prod.Product(name="Trà A"))
+    b = db.add_product(prod.Product(name="Trà B"))
+    j1 = db.create_job(a.id, 1, a.name, "Shop 1")
+    db.update_job(j1, JOB_SAVED, "Đã lưu")
+    j2 = db.create_job(b.id, 1, b.name, "Shop 1")
+    db.update_job(j2, JOB_EXISTS, "Shop đã có sản phẩm cùng tên")
+    j3 = db.create_job(b.id, 2, b.name, "Shop 2")
+    db.update_job(j3, JOB_CANCELLED)
+    assert db.saved_pairs() == {(a.id, 1), (b.id, 1)}
+    posts = db.shop_posts()
+    assert posts[(a.id, 1)]["status"] == SHOP_POSTED and posts[(b.id, 1)]["status"] == SHOP_EXISTS
+
+    db.clear_finished_jobs()                       # xóa lịch sử lượt đăng: nhật ký theo shop vẫn còn
+    assert db.list_jobs() == [] and db.saved_pairs() == {(a.id, 1), (b.id, 1)}
+
+    db.remove_shop_post(b.id, 1)
+    assert db.saved_pairs() == {(a.id, 1)}
+    rows = list(csv.reader((tmp_path / LOG_FILE).open(encoding="utf-8-sig")))
+    assert rows[0][:4] == ["Thời gian", "Shop", "Sản phẩm", "Trạng thái"]
+    assert [r[1:4] for r in rows[1:]] == [["Shop 1", "Trà A", "Đã đăng"], ["Shop 1", "Trà B", "Có sẵn trên shop"],
+                                          ["Shop 1", "Trà B", "Bỏ đánh dấu (coi như chưa đăng)"]]
+    db.close()
+    assert Database(tmp_path / "app.db").saved_pairs() == {(a.id, 1)}   # mở lại: không chép lại cái đã bỏ
+
+
+def test_old_saved_jobs_move_to_shop_log(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    db = Database(path)
+    j = db.create_job(7, 3, "Trà C", "Shop 3")
+    db.conn.execute("UPDATE post_jobs SET status=? WHERE id=?", (JOB_SAVED, j))
+    db.conn.execute("DROP TABLE shop_posts")
+    db.conn.execute("DELETE FROM settings WHERE key='shop_posts_migrated'")
+    db.conn.commit()
+    db.close()
+    assert Database(path).saved_pairs() == {(7, 3)}
+    sqlite3.connect(path).close()

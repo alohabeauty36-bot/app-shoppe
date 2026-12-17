@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.10.2.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.11.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -106,6 +106,11 @@ Cửa sổ chia thành **5 mục** ở cột trái, bấm để chuyển (hoặc
 
 Chọn sản phẩm → **Đăng lên shop...** → tích các shop → **Bắt đầu đăng**. Với mỗi shop, app:
 
+0. **Kiểm tra trùng tên trên shop** (từ 0.11.0, tích "Kiểm tra trùng tên trên shop trước khi đăng" trong cửa sổ Đăng, mặc định bật): mở trang **Sản phẩm của tôi** của shop, gõ tên sản phẩm vào ô tìm kiếm, đọc kết quả.
+   - Shop **đã có** sản phẩm đúng tên đó (không phân biệt hoa/thường, khoảng trắng thừa): **không đăng**, lượt đăng ghi **Đã có trên shop**, nhật ký ghi **Có sẵn**.
+   - **Chưa có**: đăng tiếp như bình thường.
+   - **Không chắc** (không thấy ô tìm kiếm, Shopee không trả kết quả): **không đăng**, báo lỗi ở bước đầu trong Theo dõi đăng, lưu ảnh chụp + file `data/diagnostics/kiem_tra_shop_....json` để chỉnh lại. Cấu hình ở mục `product_list` trong `data/shopee_form.json` (địa chỉ trang, chữ gợi ý ô tìm kiếm, chữ "Không tìm thấy"...).
+   - Sản phẩm đã ghi nhận có trên shop (đã đăng hoặc có sẵn) thì bỏ qua luôn, không mở trình duyệt (ô "Bỏ qua sản phẩm đã ghi nhận có trên shop đó").
 1. Tự mở profile (nếu chưa mở; vẫn kiểm tra proxy trước như bình thường).
 2. Mở trang Thêm sản phẩm. **Bước 1 của Shopee**: tải ảnh (Shopee tự lấy ảnh đầu làm **Ảnh bìa**; nếu ảnh bìa còn trống app tải ảnh đầu vào), điền tên.
 3. Chờ ảnh tải xong rồi tự bấm **Tiếp theo**.
@@ -115,9 +120,25 @@ Chọn sản phẩm → **Đăng lên shop...** → tích các shop → **Bắt 
 7. App liệt kê các **thuộc tính bắt buộc** còn trống (Thương hiệu, Xuất xứ, Hạn sử dụng...). Bạn điền rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app chỉ tự bấm khi mọi bước đều xong và không còn thuộc tính bắt buộc trống.
 8. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp. (Nếu bạn bấm **Hủy** trên Shopee, trang cũng rời form: hãy kiểm tra lại trong danh sách sản phẩm.)
 
+### Tình trạng theo shop và nhật ký đăng (từ 0.11.0)
+
+Trang Sản phẩm → **Theo shop**: bảng sản phẩm × shop.
+
+| Ô | Ý nghĩa |
+|---|---|
+| ✔ Đã đăng | App đăng và Shopee đã nhận |
+| ● Có sẵn | Kiểm tra trùng tên thấy shop đã có sản phẩm cùng tên, app không đăng |
+| Chưa đăng | Chưa có trên shop |
+
+- Chọn **1 shop** + tích **Chỉ hiện sản phẩm chưa đăng** để xem shop đó còn thiếu sản phẩm nào; bấm **Đăng sản phẩm chưa đăng lên shop này...** để mở cửa sổ Đăng với đúng các sản phẩm đó và shop đó.
+- **Bỏ đánh dấu**: chọn ô rồi bấm, coi như chưa đăng (vd đã xóa sản phẩm trên Shopee, muốn đăng lại).
+- **Xuất Excel**: 2 trang, "Theo shop" (bảng trên) và "Nhật ký" (thời gian, shop, sản phẩm, trạng thái).
+- **Nhật ký** lưu trong database và file `data/nhat_ky_dang.csv` (mở bằng Excel; mỗi lần đăng xong / thấy có sẵn / bỏ đánh dấu ghi 1 dòng). Nhật ký **không mất** khi bấm "Xóa lịch sử đã xong" ở Theo dõi đăng. Các lượt "Đã lưu" của bản cũ được chép sang nhật ký khi mở bản mới.
+- Cột **Đã đăng** ở trang Sản phẩm = số shop đã có sản phẩm đó; di chuột vào để xem tên các shop.
+
 ### Màn hình Theo dõi đăng (từ 0.4.0)
 
-Tab **Theo dõi đăng** cho thấy mọi lượt đăng và **từng bước** của mỗi lượt: mở trang, đăng nhập, tìm form, tải ảnh, tên, bấm Tiếp theo, mô tả, ngành hàng, thuộc tính bắt buộc, giá, kho, cân nặng, kích thước, SKU, lưu.
+Tab **Theo dõi đăng** cho thấy mọi lượt đăng và **từng bước** của mỗi lượt: kiểm tra trùng tên trên shop, mở trang, đăng nhập, tìm form, tải ảnh, tên, bấm Tiếp theo, mô tả, ngành hàng, thuộc tính bắt buộc, giá, kho, cân nặng, kích thước, SKU, lưu.
 
 | Biểu tượng | Ý nghĩa |
 |---|---|
@@ -203,6 +224,7 @@ Tất cả nằm trong thư mục `data` cạnh file chạy:
 | `data/shopee_form.json` | cấu hình cách điền form Shopee |
 | `data/diagnostics/` | file "Chụp cấu trúc trang" |
 | `data/app.log` | nhật ký lỗi |
+| `data/nhat_ky_dang.csv` | nhật ký sản phẩm đã đăng / có sẵn trên từng shop |
 
 Có thể đổi chỗ lưu bằng biến môi trường `APP_SHOPPE_DATA`.
 
@@ -236,6 +258,7 @@ app_shoppe/
   learn.py          học cách điền form từ file ghi thao tác của extension
   products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước, kiểm tra
   shopee_poster.py  điền form Thêm sản phẩm trên Kênh Người Bán, chụp cấu trúc trang
+  shop_check.py     trước khi đăng: tìm tên trong trang Sản phẩm của tôi của shop
   backup.py         sao lưu zip
   updater.py        nút Cập nhật: kiểm tra GitHub, tải, sao lưu, chép đè, khởi động lại
   shortcut.py       tạo lối tắt ngoài Desktop
@@ -246,6 +269,7 @@ app_shoppe/
   gui/main_window.py, gui/dialogs.py   giao diện PySide6 (trang Profile)
   gui/products_tab.py, gui/product_dialogs.py, gui/history_tab.py, gui/posting.py   đăng sản phẩm
   gui/product_editor.py  cửa sổ Thêm/Sửa sản phẩm chia 5 mục, kiểm tra trực tiếp khi gõ
+  gui/shop_status.py     cửa sổ Theo shop: sản phẩm đã/chưa đăng trên từng shop, xuất Excel
 chrome-extension/   extension Chrome ghi thao tác (Manifest V3)
 tests/              pytest
 ```

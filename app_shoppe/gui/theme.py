@@ -34,6 +34,7 @@ PILLS = {
     "purple": ("#6D28D9", "#EDE9FE"),
     "neutral": ("#4B5563", "#F1F2F5"),
     "brown": ("#7C5A4A", "#F3ECE8"),
+    "teal": ("#0F766E", "#CCFBF1"),
 }
 PILL_ROLE = Qt.ItemDataRole.UserRole + 40
 

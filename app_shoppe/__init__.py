@@ -1,4 +1,4 @@
 """App Shoppe - quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy."""
 
-__version__ = "0.10.2"
+__version__ = "0.11.0"
 APP_NAME = "App Shoppe"

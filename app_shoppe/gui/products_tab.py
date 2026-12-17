@@ -69,6 +69,8 @@ class ProductsTab(QWidget):
         tb.addSeparator()
         self.act_post = tb.add("Đăng lên shop...", self.post_selected, "send", "Đăng các sản phẩm đang chọn",
                                primary=True)
+        tb.add("Theo shop", self.show_shop_status, "store",
+               "Sản phẩm nào đã đăng / chưa đăng lên shop nào, nhật ký đăng, xuất Excel")
         tb.addSeparator()
         tools = [
             tb.make("Lưu file Excel mẫu...", self.save_template, "file", "Lưu file Excel mẫu để điền sản phẩm"),
@@ -218,6 +220,7 @@ class ProductsTab(QWidget):
             for col, item in cells.items():
                 self.table.setItem(row, col, item)
         self.table.setSortingEnabled(True)
+        self.refresh_posted()
         self.apply_filter()
         self.summary.set_stats([("sản phẩm", len(self.products), None)]
                                + ([("đang lỗi", n_err, "danger")] if n_err else []))
@@ -225,13 +228,22 @@ class ProductsTab(QWidget):
         self._update_actions()
 
     def refresh_posted(self) -> None:
-        saved = self.db.saved_pairs()
-        posted = {}
-        for product_id, _pid in saved:
-            posted[product_id] = posted.get(product_id, 0) + 1
+        posts = self.db.shop_posts()
+        shops: dict[int, list[str]] = {}
+        for (product_id, _pid), rec in posts.items():
+            mark = "✔" if rec["status"] == "posted" else "●"
+            shops.setdefault(product_id, []).append(f"{mark} {rec['profile_name']}")
+        n_shops = len(self.main.profiles)
         for r in range(self.table.rowCount()):
             pid = int(self.table.item(r, C_ID).data(Qt.ItemDataRole.UserRole))
-            self.table.item(r, C_POSTED).setData(Qt.ItemDataRole.DisplayRole, posted.get(pid, 0))
+            item = self.table.item(r, C_POSTED)
+            have = sorted(shops.get(pid, []))
+            item.setData(Qt.ItemDataRole.DisplayRole, len(have))
+            missing = n_shops - len(have)
+            item.setToolTip(("Đã có trên " + str(len(have)) + " shop:\n" + "\n".join(have[:30]) if have
+                             else "Chưa có trên shop nào")
+                            + (f"\nCòn {missing} shop chưa đăng" if have and missing > 0 else "")
+                            + "\n(✔ app đã đăng, ● có sẵn trên shop) - xem chi tiết: nút Theo shop")
 
     def apply_filter(self) -> None:
         text = self.search.text().strip().lower()
@@ -330,17 +342,34 @@ class ProductsTab(QWidget):
         else:
             QMessageBox.warning(self, "Không thấy thư mục", str(folder))
 
+    def show_shop_status(self, shop_id: int | None = None) -> None:
+        from .shop_status import ShopStatusDialog
+
+        profiles = sorted(self.main.profiles.values(), key=lambda p: (p.group_name, p.name))
+        if not profiles:
+            QMessageBox.information(self, "Theo shop", "Chưa có profile/shop nào. Hãy thêm ở tab Profile.")
+            return
+        products = list(self.db.list_products())
+        ShopStatusDialog(self, self.db, products, profiles, on_post=self.post_products,
+                         shop_id=shop_id if isinstance(shop_id, int) else None).exec()
+        self.refresh_posted()
+
     def post_selected(self) -> None:
         ids = self.selected_ids()
         if not ids:
             QMessageBox.information(self, "Đăng sản phẩm", "Hãy chọn sản phẩm cần đăng trong bảng.")
             return
-        items = [self.db.get_product(i) for i in ids]
+        self.post_products(ids)
+
+    def post_products(self, ids: list[int], profile_id: int | None = None) -> None:
+        """Mở cửa sổ Đăng cho các sản phẩm; profile_id: tích sẵn shop đó."""
+        items = [p for p in (self.db.get_product(i) for i in ids) if p is not None]
         profiles = sorted(self.main.profiles.values(), key=lambda p: (p.group_name, p.name))
         if not profiles:
             QMessageBox.information(self, "Đăng sản phẩm", "Chưa có profile/shop nào. Hãy thêm ở tab Profile.")
             return
-        dlg = PostDialog(self, self.db, items, profiles, self.main.browser.is_open, self.db.saved_pairs())
+        dlg = PostDialog(self, self.db, items, profiles, self.main.browser.is_open, self.db.saved_pairs(),
+                         preselect=[profile_id] if profile_id is not None else None)
         if not dlg.exec():
             return
         req = PostRequest(items, dlg.selected_profile_ids, dlg.price_value, dlg.stock_value,

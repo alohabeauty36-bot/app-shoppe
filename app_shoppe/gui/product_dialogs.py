@@ -39,7 +39,7 @@ class PostDialog(QDialog):
     """Chọn shop (profile) để đăng các sản phẩm đã chọn."""
 
     def __init__(self, parent, db: Database, products: list[Product], profiles: list[Profile],
-                 is_open, saved_pairs: set[tuple[int, int]]):
+                 is_open, saved_pairs: set[tuple[int, int]], preselect: list[int] | None = None):
         super().__init__(parent)
         self.db = db
         self.products = products
@@ -50,7 +50,7 @@ class PostDialog(QDialog):
         info = QLabel(f"Sẽ đăng <b>{len(products)}</b> sản phẩm. Chọn các shop cần đăng:")
 
         self.table = QTableWidget(len(profiles), 5)
-        self.table.setHorizontalHeaderLabels(["", "Tên shop", "Nhóm", "Trình duyệt", "Đã đăng trước"])
+        self.table.setHorizontalHeaderLabels(["", "Tên shop", "Nhóm", "Trình duyệt", "Đã có trên shop"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
@@ -59,7 +59,8 @@ class PostDialog(QDialog):
         for row, prof in enumerate(profiles):
             chk = QTableWidgetItem()
             chk.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-            chk.setCheckState(Qt.CheckState.Unchecked)
+            chk.setCheckState(Qt.CheckState.Checked if preselect and prof.id in preselect
+                              else Qt.CheckState.Unchecked)
             chk.setData(Qt.ItemDataRole.UserRole, prof.id)
             self.table.setItem(row, 0, chk)
             self.table.setItem(row, 1, QTableWidgetItem(prof.name))
@@ -97,8 +98,14 @@ class PostDialog(QDialog):
         self.tabs_spin = QSpinBox()
         self.tabs_spin.setRange(1, 10)
         self.tabs_spin.setValue(db.get_int_setting("post_tabs_per_profile", 1))
-        self.skip_saved = QCheckBox("Bỏ qua sản phẩm đã đăng thành công lên shop đó")
+        self.skip_saved = QCheckBox("Bỏ qua sản phẩm đã ghi nhận có trên shop đó (đã đăng / đã có sẵn)")
         self.skip_saved.setChecked(True)
+        self.check_existing = QCheckBox("Kiểm tra trùng tên trên shop trước khi đăng: shop đã có sản phẩm cùng tên "
+                                        "thì không đăng")
+        self.check_existing.setChecked(db.get_setting("post_check_existing") == "1")
+        self.check_existing.setToolTip(
+            "Mở trang Sản phẩm của tôi của shop, tìm đúng tên sản phẩm. Có rồi thì ghi nhận \"Có sẵn trên shop\" "
+            "và bỏ qua; chưa có mới đăng. Không kiểm tra được thì không đăng và báo trong Theo dõi đăng.")
         self.auto_save = QCheckBox("Tự bấm nút Lưu sau khi điền đủ")
         self.auto_save.setChecked(db.get_setting("post_auto_save") == "1")
         self.save_mode = QComboBox()
@@ -116,6 +123,7 @@ class PostDialog(QDialog):
         form.addRow("Thương hiệu chung", self.brand)
         form.addRow("Số tab cùng lúc mỗi shop", self.tabs_spin)
         form.addRow("", self.skip_saved)
+        form.addRow("", self.check_existing)
         form.addRow("", save_row)
 
         note = QLabel(
@@ -171,6 +179,7 @@ class PostDialog(QDialog):
         self.db.set_setting("post_brand", self.brand.text().strip())
         self.db.set_setting("post_auto_save", "1" if self.auto_save.isChecked() else "0")
         self.db.set_setting("post_save_mode", self.save_mode.currentData())
+        self.db.set_setting("post_check_existing", "1" if self.check_existing.isChecked() else "0")
         bad = [p.name for p in self.products if has_errors(validate(p, price, stock))]
         if bad:
             QMessageBox.warning(self, "Sản phẩm lỗi", "Các sản phẩm sau đang lỗi, hãy sửa trước:\n" + "\n".join(bad[:10]))
@@ -183,5 +192,6 @@ class PostDialog(QDialog):
             save_mode=self.save_mode.currentData(),
             tabs_per_profile=self.tabs_spin.value(),
             brand=self.brand.text().strip(),
+            check_existing=self.check_existing.isChecked(),
         )
         self.accept()

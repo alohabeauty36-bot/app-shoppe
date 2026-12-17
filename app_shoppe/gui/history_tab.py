@@ -32,6 +32,7 @@ from ..db import (
     JOB_ACTIVE,
     JOB_CLOSED,
     JOB_ERROR,
+    JOB_EXISTS,
     JOB_FILLED,
     JOB_NEED_CATEGORY,
     JOB_SAVED,
@@ -55,6 +56,7 @@ S_ICON, S_TITLE, S_STATUS, S_DETAIL, S_HINT, S_SHOT = range(len(STEP_COLUMNS))
 
 JOB_COLORS = {
     JOB_SAVED: QColor("#2e7d32"),
+    JOB_EXISTS: QColor("#00838f"),
     JOB_ERROR: QColor("#c62828"),
     JOB_CLOSED: QColor("#8d6e63"),
     JOB_NEED_CATEGORY: QColor("#e65100"),
@@ -70,7 +72,8 @@ STEP_STYLE = {  # biểu tượng, màu chữ, màu nền
     STEP_SKIP: ("–", QColor("#9e9e9e"), None),
 }
 ATTENTION_JOBS = (JOB_NEED_CATEGORY, JOB_FILLED)
-JOB_PILLS = {JOB_SAVED: "success", JOB_ERROR: "danger", JOB_CLOSED: "brown", JOB_NEED_CATEGORY: "warning",
+JOB_PILLS = {JOB_SAVED: "success", JOB_EXISTS: "teal", JOB_ERROR: "danger", JOB_CLOSED: "brown",
+             JOB_NEED_CATEGORY: "warning",
              JOB_FILLED: "info"}
 STEP_PILLS = {STEP_PENDING: "neutral", STEP_RUNNING: "info", STEP_OK: "success", STEP_WARN: "warning",
               STEP_ERROR: "danger", STEP_WAIT: "purple", STEP_SKIP: "neutral"}
@@ -268,7 +271,7 @@ class HistoryTab(QWidget):
             ("chờ bạn thao tác", waiting_user, "purple" if waiting_user else None),
             ("có lỗi / cần kiểm tra", with_problems, "danger" if with_problems else None),
             ("đã lưu", counts.get(JOB_SAVED, 0), "success"),
-        ])
+        ] + ([("đã có sẵn, không đăng", counts[JOB_EXISTS], "teal")] if counts.get(JOB_EXISTS) else []))
         tabs = getattr(self.main, "tabs", None)
         if tabs is not None:
             idx = tabs.indexOf(self)

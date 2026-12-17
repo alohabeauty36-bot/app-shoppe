@@ -32,14 +32,17 @@ from typing import Callable
 
 from . import images as imgs
 from . import paths
+from . import shop_check
 from .db import (
     JOB_CANCELLED,
     JOB_CLOSED,
     JOB_ERROR,
+    JOB_EXISTS,
     JOB_FILLED,
     JOB_FILLING,
     JOB_NEED_CATEGORY,
     JOB_SAVED,
+    STEP_DEFS,
     STEP_ERROR,
     STEP_OK,
     STEP_RUNNING,
@@ -139,6 +142,8 @@ DEFAULT_CONFIG: dict = {
         "appear_wait_sec": 10,
         "search_wait_sec": 6,
     },
+    # Trang "Sản phẩm của tôi": tìm tên trước khi đăng để không đăng trùng (xem shop_check.py)
+    "product_list": copy.deepcopy(shop_check.DEFAULT_PRODUCT_LIST),
     "save_buttons": {
         "show": ["Lưu & Hiển thị", "Lưu và Hiển thị", "Lưu và hiển thị"],
         "hide": ["Lưu & Ẩn", "Lưu và Ẩn", "Lưu và ẩn"],
@@ -207,6 +212,7 @@ class PostOptions:
     watch_minutes: float = 120         # theo dõi tab chờ bấm Lưu
     poll_sec: float = 2.0
     brand: str = ""                    # Thương hiệu chọn trong danh sách của Shopee, rỗng = để bạn chọn
+    check_existing: bool = False       # trước khi đăng: tìm tên trong danh sách sản phẩm của shop
 
 
 Reporter = Callable[[int, str, str], None]  # job_id, trạng thái, ghi chú
@@ -404,8 +410,18 @@ ATTRIBUTE_STEPS = (
 HINT_CERT = ("Chưa xác nhận được Chứng từ sản phẩm. Xem popup trong tab: điền Số Chứng từ, tải tệp (jpg/png/pdf, "
              "tối đa 3), chọn \"Có hiệu lực vĩnh viễn\" rồi bấm Xác nhận. Kiểm tra số chứng từ và tệp trong phần "
              "Sửa sản phẩm của app.")
+HINT_EXISTS_UNKNOWN = ("App không chắc shop đã có sản phẩm này chưa nên KHÔNG đăng (tránh đăng trùng). "
+                      "Mở trang Sản phẩm của tôi trong trình duyệt shop để tự kiểm tra rồi bấm \"Đăng lại\". "
+                      "Nếu lần nào cũng báo thế này: gửi file kiem_tra_shop_... trong data/diagnostics (và ảnh chụp) "
+                      "cho người hỗ trợ để chỉnh lại; tạm thời có thể bỏ tích \"Kiểm tra trùng tên trên shop\" "
+                      "trong cửa sổ Đăng sản phẩm.")
+HINT_EXISTS_FOUND = ("Shop đã có sản phẩm cùng tên nên app không đăng. Nếu đó là sản phẩm khác (chỉ trùng tên), "
+                     "hãy đổi tên trong phần Sửa sản phẩm rồi đăng lại.")
 HINT_ATTRS = ("Ngành hàng này có thuộc tính bắt buộc. Điền các ô có dấu * trong phần Thông tin chi tiết "
               "(chọn từ danh sách của Shopee) trước khi bấm Lưu.")
+
+# Các bước sau bước kiểm tra trùng tên (bỏ qua hết khi không đăng)
+DEFAULT_STEPS_AFTER_CHECK = [(k, t) for k, t in STEP_DEFS if k != "exists"]
 
 FIELD_TITLES = {
     "name": "Tên sản phẩm", "description": "Mô tả sản phẩm", "price": "Giá", "stock": "Kho hàng",
@@ -1181,9 +1197,42 @@ class ShopeePoster:
                 return False, 1
             await asyncio.sleep(1.0)
 
+    async def _check_existing(self, context, p: PostPayload, cfg: dict, opts: PostOptions) -> bool:
+        """Tìm tên trong danh sách sản phẩm của shop. Trả về True nếu được đăng tiếp."""
+        job = p.job_id
+        if not opts.check_existing:
+            self.step(job, "exists", STEP_SKIP, "Không kiểm tra (đã tắt trong cửa sổ Đăng sản phẩm)")
+            return True
+        self.report(job, JOB_FILLING, "Kiểm tra shop đã có sản phẩm cùng tên chưa")
+        self.step(job, "exists", STEP_RUNNING, "Đang tìm tên trong trang Sản phẩm của tôi")
+        res = await shop_check.check_product_on_shop(context, p.name, cfg, paths.data_dir() / "diagnostics",
+                                                     tag=f"luot{job}")
+        if res.status == shop_check.STATUS_ABSENT:
+            self.step(job, "exists", STEP_OK, "Chưa có trên shop - đăng tiếp. " + res.detail)
+            return True
+        for key, _title in DEFAULT_STEPS_AFTER_CHECK:
+            self.step(job, key, STEP_SKIP, "Không đăng")
+        if res.status == shop_check.STATUS_FOUND:
+            same = "; ".join(res.matches[:3])
+            self.step(job, "exists", STEP_OK, f"{res.detail}: {same}", HINT_EXISTS_FOUND)
+            self.report(job, JOB_EXISTS, "Shop đã có sản phẩm cùng tên - không đăng")
+        elif res.status == shop_check.STATUS_LOGIN:
+            self.step(job, "exists", STEP_ERROR, res.detail, HINT_LOGIN)
+            self.report(job, JOB_ERROR, "Profile chưa đăng nhập Shopee - hãy đăng nhập rồi đăng lại")
+        else:
+            extra = f" Đã lưu file ghi lại: {res.debug_file}" if res.debug_file else ""
+            self.step(job, "exists", STEP_ERROR, res.detail + "." + extra, HINT_EXISTS_UNKNOWN, res.screenshot)
+            self.report(job, JOB_ERROR, "Không kiểm tra được shop đã có sản phẩm này chưa - chưa đăng")
+        return False
+
     async def _run(self, context, p: PostPayload, cfg: dict, opts: PostOptions) -> None:
         job = p.job_id
         loop = asyncio.get_running_loop()
+        if not await self._check_existing(context, p, cfg, opts):
+            return
+        if job in self._cancelled:
+            self.report(job, JOB_CANCELLED, "Đã hủy")
+            return
         self.report(job, JOB_FILLING, "Mở trang thêm sản phẩm")
         self.step(job, "open", STEP_RUNNING, cfg["add_product_url"])
         page = await context.new_page()

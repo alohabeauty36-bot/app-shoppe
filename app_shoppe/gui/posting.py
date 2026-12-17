@@ -215,6 +215,7 @@ class PostingController(QObject):
             save_mode=self.db.get_setting("post_save_mode") or "show",
             tabs_per_profile=self.db.get_int_setting("post_tabs_per_profile", 1),
             brand=self.db.get_setting("post_brand").strip(),
+            check_existing=self.db.get_setting("post_check_existing") == "1",
         )
         price = parse_int(self.db.get_setting("post_default_price"))
         stock = parse_int(self.db.get_setting("post_default_stock"))

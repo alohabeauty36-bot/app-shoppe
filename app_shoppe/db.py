@@ -84,6 +84,18 @@ CREATE TABLE IF NOT EXISTS post_steps (
     updated_at  TEXT NOT NULL,
     PRIMARY KEY (job_id, key)
 );
+-- Nhật ký: sản phẩm nào đã có trên shop nào (giữ lại cả khi xóa lịch sử lượt đăng)
+CREATE TABLE IF NOT EXISTS shop_posts (
+    product_id    INTEGER NOT NULL,
+    profile_id    INTEGER NOT NULL,
+    product_name  TEXT NOT NULL DEFAULT '',
+    profile_name  TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL,       -- posted: app đã đăng | exists: shop có sẵn (kiểm tra theo tên)
+    job_id        INTEGER,
+    note          TEXT NOT NULL DEFAULT '',
+    at            TEXT NOT NULL,
+    PRIMARY KEY (product_id, profile_id)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -102,6 +114,7 @@ DEFAULT_SETTINGS = {
     "post_save_mode": "show",       # show: Lưu & Hiển thị | hide: Lưu & Ẩn
     "post_tabs_per_profile": "3",   # số tab đăng cùng lúc trên một profile
     "auto_check_update": "1",       # tự kiểm tra bản mới khi mở app
+    "post_check_existing": "1",     # trước khi đăng: tìm tên trong danh sách sản phẩm của shop
 }
 
 # Trạng thái lượt đăng
@@ -111,13 +124,19 @@ JOB_FILLING = "Đang điền"
 JOB_NEED_CATEGORY = "Chờ chọn ngành hàng"
 JOB_FILLED = "Đã điền - chờ bấm Lưu"
 JOB_SAVED = "Đã lưu"
+JOB_EXISTS = "Đã có trên shop"
 JOB_ERROR = "Lỗi"
 JOB_CLOSED = "Đã đóng tab"
 JOB_CANCELLED = "Đã hủy"
+SHOP_POSTED = "posted"
+SHOP_EXISTS = "exists"
+SHOP_STATUS_TEXT = {SHOP_POSTED: "Đã đăng", SHOP_EXISTS: "Có sẵn trên shop"}
+LOG_FILE = "nhat_ky_dang.csv"
 JOB_ACTIVE = (JOB_WAITING, JOB_OPENING, JOB_FILLING, JOB_NEED_CATEGORY, JOB_FILLED)
 
 # Các bước của một lượt đăng (hiện trên màn hình Theo dõi đăng)
 STEP_DEFS = [
+    ("exists", "Kiểm tra shop đã có sản phẩm cùng tên chưa"),
     ("open", "Mở trang thêm sản phẩm"),
     ("login", "Kiểm tra đăng nhập Shopee"),
     ("form", "Tìm form thêm sản phẩm"),
@@ -205,6 +224,13 @@ class Database:
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if column not in cols:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        # Bản cũ chỉ nhớ trong lịch sử lượt đăng: chép các lượt "Đã lưu" sang nhật ký theo shop (1 lần)
+        if not self.conn.execute("SELECT 1 FROM settings WHERE key='shop_posts_migrated'").fetchone():
+            self.conn.execute(
+                "INSERT OR IGNORE INTO shop_posts (product_id, profile_id, product_name, profile_name, status, "
+                "job_id, at) SELECT product_id, profile_id, product_name, profile_name, 'posted', MAX(id), "
+                "MAX(updated_at) FROM post_jobs WHERE status=? GROUP BY product_id, profile_id", (JOB_SAVED,))
+            self.conn.execute("INSERT INTO settings(key, value) VALUES('shop_posts_migrated', '1')")
         # Sản phẩm cũ chưa có Dòng sản phẩm: đoán theo tên (Trà / Cà phê / Ngũ cốc / Khác)
         from .products import guess_product_line
 
@@ -395,6 +421,65 @@ class Database:
             self.conn.execute("UPDATE post_jobs SET status=?, message=?, updated_at=? WHERE id=?",
                               (status, message, now_text(), job_id))
             self.conn.commit()
+        if status in (JOB_SAVED, JOB_EXISTS):
+            row = self.get_job(job_id)
+            if row is not None:
+                self.record_shop_post(row["product_id"], row["profile_id"], row["product_name"],
+                                      row["profile_name"], SHOP_POSTED if status == JOB_SAVED else SHOP_EXISTS,
+                                      job_id, message)
+
+    # ---------------- nhật ký sản phẩm trên từng shop ----------------
+    def log_path(self) -> Path | None:
+        if self.path in ("", ":memory:"):
+            return None
+        return Path(self.path).parent / LOG_FILE
+
+    def record_shop_post(self, product_id: int, profile_id: int, product_name: str, profile_name: str,
+                         status: str, job_id: int | None = None, note: str = "") -> None:
+        """Ghi nhận sản phẩm đã có trên shop (vào database và file nhật ký CSV)."""
+        t = now_text()
+        with self._lock:
+            self.conn.execute(
+                "INSERT INTO shop_posts (product_id, profile_id, product_name, profile_name, status, job_id, note, at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(product_id, profile_id) DO UPDATE SET "
+                "product_name=excluded.product_name, profile_name=excluded.profile_name, status=excluded.status, "
+                "job_id=excluded.job_id, note=excluded.note, at=excluded.at",
+                (product_id, profile_id, product_name, profile_name, status, job_id, note[:300], t))
+            self.conn.commit()
+        self._append_log(t, profile_name, product_name, SHOP_STATUS_TEXT.get(status, status), job_id, note)
+
+    def _append_log(self, at: str, shop: str, product: str, status: str, job_id, note: str) -> None:
+        path = self.log_path()
+        if path is None:
+            return
+        import csv
+
+        try:
+            new = not path.exists()
+            with path.open("a", newline="", encoding="utf-8-sig" if new else "utf-8") as f:
+                w = csv.writer(f)
+                if new:
+                    w.writerow(["Thời gian", "Shop", "Sản phẩm", "Trạng thái", "Mã lượt", "Ghi chú"])
+                w.writerow([at, shop, product, status, job_id or "", note])
+        except OSError:
+            pass
+
+    def shop_posts(self) -> dict[tuple[int, int], sqlite3.Row]:
+        """(sản phẩm, profile) -> dòng nhật ký."""
+        with self._lock:
+            rows = self.conn.execute("SELECT * FROM shop_posts").fetchall()
+        return {(r["product_id"], r["profile_id"]): r for r in rows}
+
+    def remove_shop_post(self, product_id: int, profile_id: int) -> None:
+        """Bỏ ghi nhận (vd đã xóa sản phẩm trên Shopee, muốn đăng lại)."""
+        with self._lock:
+            row = self.conn.execute("SELECT * FROM shop_posts WHERE product_id=? AND profile_id=?",
+                                    (product_id, profile_id)).fetchone()
+            self.conn.execute("DELETE FROM shop_posts WHERE product_id=? AND profile_id=?", (product_id, profile_id))
+            self.conn.commit()
+        if row is not None:
+            self._append_log(now_text(), row["profile_name"], row["product_name"], "Bỏ đánh dấu (coi như chưa đăng)",
+                             row["job_id"], "")
 
     # ---------------- các bước của lượt đăng ----------------
     def init_steps(self, job_id: int) -> None:
@@ -443,11 +528,9 @@ class Database:
             return self.conn.execute("SELECT * FROM post_jobs WHERE id=?", (job_id,)).fetchone()
 
     def saved_pairs(self) -> set[tuple[int, int]]:
-        """Các cặp (sản phẩm, profile) đã lưu thành công trên Shopee."""
+        """Các cặp (sản phẩm, profile) đã có trên shop: app đã đăng, hoặc kiểm tra thấy shop có sẵn."""
         with self._lock:
-            rows = self.conn.execute(
-                "SELECT DISTINCT product_id, profile_id FROM post_jobs WHERE status=?", (JOB_SAVED,)
-            ).fetchall()
+            rows = self.conn.execute("SELECT product_id, profile_id FROM shop_posts").fetchall()
         return {(r[0], r[1]) for r in rows}
 
     def interrupt_active_jobs(self) -> None:

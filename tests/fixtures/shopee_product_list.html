@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><title>Sản phẩm của tôi</title></head>
+<body>
+<!-- Trang mô phỏng "Sản phẩm của tôi" trên Kênh Người Bán.
+     ?api=0      : không gọi API (chỉ đọc được trên trang)
+     ?nosearch=1 : không có ô tìm kiếm
+     ?login=1    : chuyển sang trang đăng nhập -->
+<div class="product-list-header">
+  <div class="search-bar" id="bar">
+    <span class="search-type">Tên sản phẩm</span>
+    <input id="kw" type="text" placeholder="Tìm Tên sản phẩm, SKU sản phẩm, SKU phân loại, Mã sản phẩm">
+    <button id="go" type="button">Áp dụng</button>
+  </div>
+  <div class="search-history-popover" id="hist"></div>
+</div>
+<div id="list"><div class="product-name-wrap">Hộp quà tết sang trọng</div></div>
+<script>
+const q = new URLSearchParams(location.search);
+if (q.get('login') === '1') location.href = 'https://banhang.shopee.vn/account/signin?next=list';
+if (q.get('nosearch') === '1') document.getElementById('bar').remove();
+const shop = JSON.parse(decodeURIComponent(q.get('shop') || '%5B%5D'));
+const norm = s => s.normalize('NFC').toLowerCase();
+async function search() {
+  const kw = document.getElementById('kw').value;
+  document.getElementById('hist').textContent = kw;   // lịch sử tìm kiếm hiện đúng chữ vừa gõ
+  let items;
+  if (q.get('api') === '0') {
+    items = shop.filter(n => norm(n).includes(norm(kw)));
+  } else {
+    const r = await fetch('/api/v3/mpsku/list/v2/search_product_list?keyword=' + encodeURIComponent(kw));
+    const data = await r.json();
+    items = data.data.products.map(p => p.name);
+  }
+  const list = document.getElementById('list');
+  list.innerHTML = '';
+  if (!items.length) { list.innerHTML = '<div class="empty">Không tìm thấy sản phẩm</div>'; return; }
+  for (const n of items) {
+    const row = document.createElement('div');
+    row.className = 'product-name-wrap';
+    row.textContent = n;
+    list.appendChild(row);
+  }
+}
+document.getElementById('kw') && document.getElementById('kw').addEventListener('keydown', e => {
+  if (e.key === 'Enter') search();
+});
+</script>
+</body></html>

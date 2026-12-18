@@ -11,16 +11,19 @@ File Excel (.xlsx), dữ liệu bắt đầu từ dòng 2 nếu dòng 1 là tiê
 Cột thêm: Giá, Kho hàng, SKU, Thư mục ảnh đại diện, Thương hiệu, Xuất xứ, Hạn sử dụng,
 Tên tổ chức chịu trách nhiệm sản xuất, Địa chỉ tổ chức chịu trách nhiệm sản xuất,
 Số chứng từ, Tài liệu chứng từ (tối đa 3 tệp .jpg/.png/.pdf, cách nhau bằng dấu ; hoặc 1 thư mục),
-Dòng sản phẩm (Trà / Cà phê / Ngũ cốc / Khác; để trống thì app đoán theo tên) -
-theo thứ tự cột 8 đến 19, hoặc đặt đúng tiêu đề đó ở bất kỳ cột nào sau cột 7.
+Dòng sản phẩm (Trà / Cà phê / Ngũ cốc / Khác; để trống thì app đoán theo tên),
+Thư mục video (MP4, tối đa 30MB, dài 10-60 giây) -
+theo thứ tự cột 8 đến 20, hoặc đặt đúng tiêu đề đó ở bất kỳ cột nào sau cột 7.
 Mỗi lượt đăng dùng 9 ảnh: 1 ảnh đại diện lấy ngẫu nhiên trong thư mục ảnh đại diện
-+ 8 ảnh lấy ngẫu nhiên trong thư mục ảnh sản phẩm.
++ 8 ảnh lấy ngẫu nhiên trong thư mục ảnh sản phẩm; có thư mục video thì lấy ngẫu nhiên 1 video.
 """
 
 from __future__ import annotations
 
 import math
+import random
 import re
+import struct
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +37,11 @@ ATTR_MAX = 80     # Shopee cho nhập tối đa 80 ký tự khi thêm giá trị
 CERT_NUMBER_MAX = 50
 CERT_FILES_MAX = 3
 CERT_EXTS = {".jpg", ".jpeg", ".png", ".pdf"}
+# Video sản phẩm trên Shopee (quy định trên trang Thêm sản phẩm, 12/2026): 1 video MP4, tối đa 30MB, 10-60 giây
+VIDEO_EXTS = {".mp4"}
+VIDEO_MAX_BYTES = 30 * 1024 * 1024
+VIDEO_MIN_SEC = 10
+VIDEO_MAX_SEC = 60
 NAME_MIN = 10
 DESC_MAX = 3000
 
@@ -68,6 +76,7 @@ class Product:
     # Chứng từ sản phẩm (popup "Chỉnh sửa Chứng từ Sản phẩm"): số chứng từ + tối đa 3 tệp
     cert_number: str = ""
     cert_files: str = ""        # đường dẫn tệp, cách nhau bằng ";" - hoặc 1 thư mục
+    video_folder: str = ""      # thư mục video: mỗi lượt đăng lấy ngẫu nhiên 1 video hợp lệ
     product_line: str = ""      # Dòng sản phẩm: Trà | Cà phê | Ngũ cốc | Khác ("" = chưa chọn)
     source_row: int = 0
     created_at: str = ""
@@ -340,6 +349,111 @@ def compose_description(description: str, ingredients: str, pack_spec: str) -> s
 
 
 # ------------------------------------------------------------------ kiểm tra
+# ------------------------------------------------------------------ video
+def mp4_duration(path: Path | str) -> float | None:
+    """Độ dài video MP4 (giây), đọc hộp moov/mvhd; không đọc được thì None."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            end = f.tell()
+
+            def boxes(start: int, stop: int):
+                pos = start
+                while pos + 8 <= stop:
+                    f.seek(pos)
+                    size, kind = struct.unpack(">I4s", f.read(8))
+                    header = 8
+                    if size == 1:
+                        size = struct.unpack(">Q", f.read(8))[0]
+                        header = 16
+                    elif size == 0:
+                        size = stop - pos
+                    if size < header:
+                        return
+                    yield kind, pos + header, pos + size
+                    pos += size
+
+            for kind, body, stop in boxes(0, end):
+                if kind != b"moov":
+                    continue
+                for sub, sbody, _ in boxes(body, stop):
+                    if sub != b"mvhd":
+                        continue
+                    f.seek(sbody)
+                    version = f.read(1)[0]
+                    f.read(3)
+                    if version == 1:
+                        f.read(16)
+                        timescale, duration = struct.unpack(">IQ", f.read(12))
+                    else:
+                        f.read(8)
+                        timescale, duration = struct.unpack(">II", f.read(8))
+                    return duration / timescale if timescale else None
+    except (OSError, struct.error, IndexError):
+        return None
+    return None
+
+
+def check_video(path: Path) -> str:
+    """Lý do video không đăng được lên Shopee; "" = hợp lệ."""
+    if path.suffix.lower() not in VIDEO_EXTS:
+        return "không phải MP4"
+    size = path.stat().st_size
+    if size == 0:
+        return "tệp rỗng"
+    if size > VIDEO_MAX_BYTES:
+        return f"nặng {size / 1024 / 1024:.1f}MB (tối đa 30MB)"
+    seconds = mp4_duration(path)
+    if seconds is None:
+        return "không đọc được độ dài (tệp hỏng?)"
+    if seconds < VIDEO_MIN_SEC:
+        return f"dài {seconds:.1f} giây (tối thiểu {VIDEO_MIN_SEC} giây)"
+    if seconds > VIDEO_MAX_SEC + 0.5:
+        return f"dài {seconds:.0f} giây (tối đa {VIDEO_MAX_SEC} giây)"
+    return ""
+
+
+def scan_videos(folder: str) -> tuple[list[Path], list[tuple[Path, str]]]:
+    """Video trong thư mục: (hợp lệ, [(không hợp lệ, lý do)]). Chỉ xét tệp video (.mp4/.mov/...)."""
+    p = Path(normalize_folder(folder)) if folder else None
+    if not p or not p.is_dir():
+        return [], []
+    good: list[Path] = []
+    bad: list[tuple[Path, str]] = []
+    for f in sorted(p.iterdir(), key=_natural_key):
+        if not f.is_file() or f.suffix.lower() not in VIDEO_EXTS | {".mov", ".avi", ".mkv", ".wmv", ".flv", ".webm",
+                                                                    ".m4v", ".3gp"}:
+            continue
+        reason = check_video(f)
+        (bad.append((f, reason)) if reason else good.append(f))
+    return good, bad
+
+
+def pick_video(folder: str, rng: random.Random | None = None) -> Path | None:
+    """Lấy ngẫu nhiên 1 video hợp lệ trong thư mục (mỗi lượt đăng / mỗi shop chọn lại)."""
+    good, _ = scan_videos(folder)
+    return (rng or random).choice(good) if good else None
+
+
+def validate_video(product: Product) -> list[Issue]:
+    """Video không bắt buộc: chỉ cảnh báo, không chặn đăng."""
+    folder = product.video_folder.strip()
+    if not folder:
+        return []
+    p = Path(normalize_folder(folder))
+    if not p.is_dir():
+        return [Issue("warn", f"Không thấy thư mục video: {folder} - sẽ đăng không có video", field="video")]
+    good, bad = scan_videos(folder)
+    out: list[Issue] = []
+    if not good:
+        out.append(Issue("warn", "Thư mục video không có video MP4 hợp lệ (≤30MB, 10-60 giây) - sẽ đăng không có video",
+                         field="video"))
+    if bad:
+        names = ", ".join(f"{f.name} ({why})" for f, why in bad[:3]) + (" ..." if len(bad) > 3 else "")
+        out.append(Issue("warn", f"{len(bad)} video sẽ bị bỏ qua: {names}", field="video"))
+    return out
+
+
 def validate_certificate(product: Product) -> list[Issue]:
     """Chứng từ: app chỉ bấm Xác nhận khi có đủ số chứng từ và tệp hợp lệ."""
     number = product.cert_number.strip()
@@ -414,6 +528,7 @@ def validate(product: Product, default_price: int | None = None,
             issues.append(Issue("warn", f"{label} dài {len(value)} ký tự, Shopee chỉ cho nhập tối đa {ATTR_MAX}",
                                 field="attributes"))
     issues += validate_certificate(product)
+    issues += validate_video(product)
     empty = sorted({i.name for i in covers + gallery if i.stat().st_size == 0})
     if empty:
         issues.append(Issue("error", "Ảnh rỗng: " + ", ".join(empty[:5]), field="gallery"))
@@ -454,6 +569,7 @@ _OPTIONAL_HEADERS = {
                    "tệp chứng từ", "chứng từ", "chung tu"),
     "maker_address": ("địa chỉ tổ chức chịu trách nhiệm sản xuất", "dia chi to chuc chiu trach nhiem san xuat",
                       "địa chỉ tổ chức sản xuất", "địa chỉ sản xuất", "địa chỉ nhà sản xuất", "dia chi san xuat"),
+    "video": ("thư mục video", "thu muc video", "video", "video sản phẩm", "video san pham"),
     "product_line": ("dòng sản phẩm", "dong san pham", "loại sản phẩm", "loai san pham", "nhóm sản phẩm",
                      "nhom san pham", "dòng", "loại"),
 }
@@ -498,7 +614,7 @@ def read_excel(path: Path | str) -> ExcelResult:
     start = 0
     optional_cols = {"price": 7, "stock": 8, "sku": 9, "cover": 10,  # chỉ số 0-based mặc định
                      "brand": 11, "origin": 12, "shelf_life": 13, "maker_name": 14, "maker_address": 15,
-                     "cert_number": 16, "cert_files": 17, "product_line": 18}
+                     "cert_number": 16, "cert_files": 17, "product_line": 18, "video": 19}
     if _looks_like_header(rows[0]):
         start = 1
         found = {}
@@ -548,6 +664,8 @@ def read_excel(path: Path | str) -> ExcelResult:
         if cert_cell is not None:
             link = _cell_value(cert_cell)
             p.cert_files = "; ".join(normalize_folder(x) for x in re.split(r"[;\n\r]+", _text(link)) if x.strip())
+        video_cell = get(row, optional_cols.get("video"))
+        p.video_folder = normalize_folder(_cell_value(video_cell)) if video_cell is not None else ""
         line_cell = get(row, optional_cols.get("product_line"))
         line_text = _text(line_cell.value) if line_cell is not None else ""
         p.product_line = normalize_product_line(line_text) or guess_product_line(name)
@@ -569,7 +687,7 @@ def write_template(path: Path | str) -> None:
                "Thư mục ảnh sản phẩm (8 ảnh)", "Trọng lượng 1 hộp", "Kích thước hộp (rộng x dài x cao)",
                "Giá", "Kho hàng", "SKU", "Thư mục ảnh đại diện", "Thương hiệu", "Xuất xứ", "Hạn sử dụng",
                "Tên tổ chức chịu trách nhiệm sản xuất", "Địa chỉ tổ chức chịu trách nhiệm sản xuất",
-               "Số chứng từ", "Tài liệu chứng từ", "Dòng sản phẩm"]
+               "Số chứng từ", "Tài liệu chứng từ", "Dòng sản phẩm", "Thư mục video"]
     ws.append(headers)
     ws.append([
         "Trà thảo mộc ABC hộp 30 gói x 3g",
@@ -585,10 +703,11 @@ def write_template(path: Path | str) -> None:
         "Công ty ABC", "Số 1 đường ABC, Quận 1, TP. Hồ Chí Minh",
         "HD-0012345", r"D:\Chung tu\Tra ABC\hoa_don.pdf; D:\Chung tu\Tra ABC\giay_phep.jpg",
         LINE_TEA,
+        r"D:\Video san pham\Tra ABC",
     ])
-    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38, 18, 14, 14, 34, 44, 16, 50, 16]
+    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38, 18, 14, 14, 34, 44, 16, 50, 16, 34]
     for i, w in enumerate(widths):
-        ws.column_dimensions[chr(ord("A") + i)].width = w  # tối đa 19 cột (A-S)
+        ws.column_dimensions[chr(ord("A") + i)].width = w  # tối đa 20 cột (A-T)
     # Ô Dòng sản phẩm: danh sách chọn 1 trong 4 giá trị
     from openpyxl.worksheet.datavalidation import DataValidation
 

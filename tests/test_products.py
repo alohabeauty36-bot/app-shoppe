@@ -413,3 +413,78 @@ def test_compose_dimensions_roundtrip():
         assert prod.compose_dimensions(*prod.split_dimensions(text)) == text
         assert prod.parse_dimensions_cm(prod.compose_dimensions(*prod.split_dimensions(text))) == \
             prod.parse_dimensions_cm(text)
+
+
+def make_mp4(path, seconds: float, pad: int = 2048, moov_last: bool = True, version: int = 0):
+    """MP4 tối giản (ftyp + mdat + moov/mvhd) đủ để đọc độ dài."""
+    import struct
+
+    def box(kind: bytes, body: bytes) -> bytes:
+        return struct.pack(">I", 8 + len(body)) + kind + body
+
+    timescale = 1000
+    if version == 1:
+        mvhd = bytes([1, 0, 0, 0]) + struct.pack(">QQIQ", 0, 0, timescale, int(seconds * timescale)) + b"\0" * 80
+    else:
+        mvhd = bytes([0, 0, 0, 0]) + struct.pack(">IIII", 0, 0, timescale, int(seconds * timescale)) + b"\0" * 80
+    moov = box(b"moov", box(b"mvhd", mvhd))
+    parts = [box(b"ftyp", b"isom\0\0\x02\0isomiso2mp41"), box(b"mdat", b"\0" * pad)]
+    parts = parts + [moov] if moov_last else [parts[0], moov, parts[1]]
+    from pathlib import Path
+    Path(path).write_bytes(b"".join(parts))
+    return Path(path)
+
+
+def test_mp4_duration_and_check(tmp_path):
+    assert abs(prod.mp4_duration(make_mp4(tmp_path / "a.mp4", 15.5)) - 15.5) < 0.01
+    assert abs(prod.mp4_duration(make_mp4(tmp_path / "b.mp4", 42, moov_last=False, version=1)) - 42) < 0.01
+    (tmp_path / "x.mp4").write_bytes(b"not a video")
+    assert prod.mp4_duration(tmp_path / "x.mp4") is None
+    assert prod.check_video(tmp_path / "a.mp4") == ""
+    assert "tối thiểu" in prod.check_video(make_mp4(tmp_path / "short.mp4", 5))
+    assert "tối đa 60" in prod.check_video(make_mp4(tmp_path / "long.mp4", 75))
+    big = make_mp4(tmp_path / "big.mp4", 20, pad=31 * 1024 * 1024)
+    assert "30MB" in prod.check_video(big)
+    assert "hỏng" in prod.check_video(tmp_path / "x.mp4")
+
+
+def test_scan_and_pick_video_random(tmp_path):
+    import random
+
+    folder = tmp_path / "video"
+    folder.mkdir()
+    for n in ("v1.mp4", "v2.mp4", "v3.MP4"):
+        make_mp4(folder / n, 20)
+    make_mp4(folder / "ngan.mp4", 3)
+    (folder / "clip.mov").write_bytes(b"x")
+    (folder / "ghi_chu.txt").write_text("x")
+    good, bad = prod.scan_videos(str(folder))
+    assert [f.name for f in good] == ["v1.mp4", "v2.mp4", "v3.MP4"]
+    assert {f.name for f, _ in bad} == {"ngan.mp4", "clip.mov"}
+    picks = {prod.pick_video(str(folder), random.Random(seed)).name for seed in range(40)}
+    assert picks == {"v1.mp4", "v2.mp4", "v3.MP4"}          # chỉ chọn video hợp lệ, có ngẫu nhiên
+    assert prod.pick_video(str(tmp_path / "khong_co")) is None
+    p = prod.Product(name="x", video_folder=str(folder))
+    msgs = " | ".join(i.message for i in prod.validate_video(p))
+    assert "2 video sẽ bị bỏ qua" in msgs and all(i.level == "warn" for i in prod.validate_video(p))
+    assert prod.validate_video(prod.Product(name="x")) == []
+
+
+def test_video_folder_excel_and_db(tmp_path):
+    from openpyxl import Workbook
+
+    from app_shoppe.db import Database
+
+    path = tmp_path / "sp.xlsx"
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Tên sản phẩm", "Mô tả", "", "", "", "Trọng lượng", "", "Thư mục video"])
+    ws.append(["Trà A hộp 30 gói", "Mô tả", "", "", "", "100 g", "", r"D:\Video\Tra A"])
+    wb.save(path)
+    p = prod.read_excel(path).products[0]
+    assert p.video_folder.endswith("Tra A")
+    tpl = tmp_path / "mau.xlsx"
+    prod.write_template(tpl)
+    assert prod.read_excel(tpl).products[0].video_folder.endswith("Tra ABC")
+    db = Database(tmp_path / "app.db")
+    assert db.get_product(db.add_product(p).id).video_folder == p.video_folder

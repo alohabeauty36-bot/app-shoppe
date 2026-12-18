@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS products (
     maker_address TEXT NOT NULL DEFAULT '',
     cert_number   TEXT NOT NULL DEFAULT '',
     cert_files    TEXT NOT NULL DEFAULT '',
+    video_folder  TEXT NOT NULL DEFAULT '',
     product_line  TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL
 );
@@ -145,6 +146,7 @@ STEP_DEFS = [
     ("name", "Điền tên sản phẩm"),
     ("next", "Bấm Tiếp theo (sang bước 2)"),
     ("description", "Điền mô tả"),
+    ("video", "Tải video (ngẫu nhiên 1 video)"),
     ("category", "Ngành hàng (Shopee gợi ý / bạn chọn)"),
     ("brand", "Thương hiệu"),
     ("origin", "Xuất xứ"),
@@ -218,6 +220,7 @@ class Database:
             ("products", "maker_address", "TEXT NOT NULL DEFAULT ''"),
             ("products", "cert_number", "TEXT NOT NULL DEFAULT ''"),
             ("products", "cert_files", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "video_folder", "TEXT NOT NULL DEFAULT ''"),
             ("products", "product_line", "TEXT NOT NULL DEFAULT ''"),
             ("profiles", "frame_path", "TEXT NOT NULL DEFAULT ''"),
         ):
@@ -358,7 +361,7 @@ class Database:
     # ---------------- sản phẩm ----------------
     _PRODUCT_COLS = ("name", "description", "ingredients", "pack_spec", "image_folder",
                      "weight_text", "size_text", "price", "stock", "sku", "cover_folder",
-                     "brand", "origin", "shelf_life", "maker_name", "maker_address", "cert_number", "cert_files",
+                     "brand", "origin", "shelf_life", "maker_name", "maker_address", "cert_number", "cert_files", "video_folder",
                      "product_line")
 
     def _row_to_product(self, row: sqlite3.Row):

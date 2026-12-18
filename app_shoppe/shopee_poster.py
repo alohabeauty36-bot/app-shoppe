@@ -108,6 +108,15 @@ DEFAULT_CONFIG: dict = {
     "category": {"label": "Ngành hàng", "selector": _fid("category"), "text": ""},
     # Khối thuộc tính (Thương hiệu, Xuất xứ, Hạn sử dụng...): app liệt kê ô bắt buộc để bạn điền.
     "attributes_selector": _fid("brandAndAttributes"),
+    # Video sản phẩm (bước 2): ô "Thêm video", nhận 1 tệp MP4 ≤30MB, 10-60 giây.
+    "video": {
+        "box_selector": _fid("video"),
+        "main_selector": ".video-manager",          # phần tải/xem video (không gồm dòng ghi chú quy định)
+        "empty_text": "Thêm video",
+        "busy_pattern": r"progress|loading|uploading|spin|percent",
+        "error_pattern": r"lỗi|thất bại|không thành công|không hợp lệ|vượt quá|quá dài|quá ngắn|failed|error",
+        "upload_wait_sec": 300,
+    },
     # Chứng từ sản phẩm (học từ trang thật 12/2026): nút "Thêm Chứng từ" mở popup "Chỉnh sửa Chứng từ
     # Sản phẩm" gồm Số Chứng từ (≤50 ký tự), Tài liệu Giấy phép (Tải tệp lên (n/3), jpg/png/pdf),
     # Ngày hết hạn (Có hiệu lực vĩnh viễn / Có ngày hết hạn), nút Hủy / Xác nhận.
@@ -209,6 +218,9 @@ class PostPayload:
     # Chứng từ sản phẩm: số chứng từ + tối đa 3 tệp (.jpg/.png/.pdf), luôn chọn "Có hiệu lực vĩnh viễn"
     cert_number: str = ""
     cert_files: list = field(default_factory=list)
+    # Video sản phẩm: 1 video đã chọn ngẫu nhiên trong thư mục video (rỗng = không có video)
+    video: str = ""
+    video_folder: str = ""
 
 
 @dataclass
@@ -425,6 +437,8 @@ HINT_EXISTS_UNKNOWN = ("App không chắc shop đã có sản phẩm này chưa 
                       "trong cửa sổ Đăng sản phẩm.")
 HINT_EXISTS_FOUND = ("Shop đã có sản phẩm cùng tên nên app không đăng. Nếu đó là sản phẩm khác (chỉ trùng tên), "
                      "hãy đổi tên trong phần Sửa sản phẩm rồi đăng lại.")
+HINT_VIDEO = ("Chưa tải được video. Xem ô Video sản phẩm trong tab: Shopee chỉ nhận 1 video MP4, tối đa 30MB, "
+              "dài 10-60 giây. Có thể tự bấm \"Thêm video\" để tải, hoặc đổi video trong thư mục video của sản phẩm.")
 HINT_ATTRS = ("Ngành hàng này có thuộc tính bắt buộc. Điền các ô có dấu * trong phần Thông tin chi tiết "
               "(chọn từ danh sách của Shopee) trước khi bấm Lưu.")
 
@@ -995,6 +1009,67 @@ class FieldFiller:
             pass
         return "missing", "Đã bấm Xác nhận nhưng popup chưa đóng" + (f": {err}" if err else "")
 
+    # ---------------------------------------------------------- Video sản phẩm
+    async def _video_state(self, box) -> tuple[int, str, bool]:
+        """(số phần tử đang tải hiện trên màn hình, chữ báo lỗi, ô còn trống "Thêm video")."""
+        spec = self.cfg["video"]
+        main = box.locator(spec["main_selector"])
+        area = main.first if await main.count() else box
+        busy = await area.evaluate(
+            r"""(el, pattern) => {
+                const re = new RegExp(pattern, 'i');
+                return [...el.querySelectorAll('*')].filter(e => {
+                    const cls = String(e.className && e.className.baseVal !== undefined ? e.className.baseVal : e.className);
+                    const r = e.getBoundingClientRect();
+                    return r.width > 0 && r.height > 0 && (re.test(cls) || /^\s*\d{1,3}\s*%\s*$/.test(e.textContent || ''));
+                }).length;
+            }""", spec["busy_pattern"])
+        text = _norm_text(await area.inner_text())
+        err = ""
+        m = re.search(spec["error_pattern"], text, re.IGNORECASE)
+        if m:
+            err = text[max(0, m.start() - 40): m.end() + 60].strip()
+        return busy, err, spec["empty_text"].lower() in text.lower()
+
+    async def upload_video(self, path: str) -> tuple[str, str]:
+        """Tải 1 video vào ô Video sản phẩm và chờ Shopee tải xong. Trả về (ok | absent | missing, mô tả)."""
+        spec = self.cfg["video"]
+        loop = asyncio.get_running_loop()
+        box = self.page.locator(spec["box_selector"])
+        appear = loop.time() + 10
+        while await box.count() == 0:
+            if loop.time() > appear:
+                return "absent", "Trang không có ô Video sản phẩm"
+            await asyncio.sleep(0.5)
+        box = box.first
+        busy, err, empty = await self._video_state(box)
+        if not empty and not busy:
+            return "ok", "Sản phẩm đã có video, giữ nguyên"
+        inp = box.locator("input[type=file]")
+        if await inp.count() == 0:
+            return "missing", "Không thấy nút Thêm video"
+        await box.scroll_into_view_if_needed()
+        await inp.first.set_input_files(path)
+        name = Path(path).name
+        deadline = loop.time() + float(spec.get("upload_wait_sec", 300))
+        await asyncio.sleep(2.0)
+        idle_since = None
+        while loop.time() < deadline:
+            busy, err, empty = await self._video_state(box)
+            if err:
+                return "missing", f"Shopee báo lỗi khi tải video {name}: {err}"
+            if busy == 0 and not empty:
+                idle_since = idle_since or loop.time()
+                if loop.time() - idle_since >= 3.0:  # không còn thanh tải 3 giây liền
+                    return "ok", f"Đã tải video {name}"
+            else:
+                idle_since = None
+            await asyncio.sleep(1.0)
+        busy, err, empty = await self._video_state(box)
+        if empty and not busy:
+            return "missing", f"Đã chọn {name} nhưng Shopee không nhận video (ô vẫn trống)"
+        return "missing", f"Video {name} vẫn đang tải sau {spec.get('upload_wait_sec', 300)} giây"
+
     async def cert_uploading(self, modal) -> int:
         """Số tệp còn đang tải trong popup Chứng từ (khối đang tải còn trong trang, hoặc thanh xanh còn hiện)."""
         spec = self.cfg["certificate"]
@@ -1387,6 +1462,24 @@ class ShopeePoster:
                           HINT_MISSING.format(title=FIELD_TITLES[key]), shot)
             elif res.status != "ok" or res.ambiguous or res.message:
                 problems += 1
+
+        # Video sản phẩm: 1 video chọn ngẫu nhiên trong thư mục video (không bắt buộc).
+        if p.video and Path(p.video).is_file():
+            self.step(job, "video", STEP_RUNNING, f"Đang tải {Path(p.video).name}")
+            status, msg = await filler.upload_video(p.video)
+            if status == "ok":
+                self.step(job, "video", STEP_OK, msg)
+            elif status == "absent":
+                self.step(job, "video", STEP_SKIP, msg)
+            else:
+                problems += 1
+                self.step(job, "video", STEP_WARN, msg, HINT_VIDEO, await self.screenshot(page, job, "video"))
+        elif p.video_folder:
+            problems += 1
+            self.step(job, "video", STEP_WARN, "Thư mục video không có video MP4 hợp lệ (≤30MB, 10-60 giây)",
+                      HINT_VIDEO)
+        else:
+            self.step(job, "video", STEP_SKIP, "Sản phẩm không có thư mục video")
 
         # Các ô chỉ hiện sau khi chọn ngành hàng.
         pending: dict[str, object] = {}

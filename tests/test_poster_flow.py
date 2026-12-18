@@ -30,7 +30,8 @@ async def _launch(p):
 
 
 async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, plan=None, extra=None,
-                    brand: str = "", attributes: dict | None = None, cert: tuple | None = None):
+                    brand: str = "", attributes: dict | None = None, cert: tuple | None = None,
+                    video: str = "", video_folder: str = ""):
     from playwright.async_api import async_playwright
 
     html = FIXTURE.read_text(encoding="utf-8")
@@ -46,6 +47,7 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, pla
                           description="Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
                           images=images, price=125000, stock=50, weight_g=120, dims=(10, 15, 5), sku="TRA-01")
     payload.attributes = dict(attributes or {})
+    payload.video, payload.video_folder = video, video_folder or (str(Path(video).parent) if video else "")
     if cert is not None:
         payload.cert_number, payload.cert_files = cert[0], list(cert[1])
     if plan is not None:
@@ -104,6 +106,8 @@ def test_two_step_form_manual_save(tmp_path):
     assert steps["attributes"][0] == STEP_OK and steps["save"][0] == STEP_OK
     saved.pop("attrs")
     assert saved.pop("cert") is None
+    assert saved.pop("video") == ""
+    assert any(k == "video" and s == STEP_SKIP for k, s, d in history)
     assert any(k == "certificate" and s == STEP_SKIP for k, s, d in history)
     assert saved == {"name": "Trà thảo mộc hoa cúc hộp 30 gói x 3g",
                      "description": "Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
@@ -294,3 +298,26 @@ def test_certificate_absent_for_category(tmp_path):
                   cert=("HD-1", _cert_files(tmp_path, ("a.png",)))))
     assert steps["certificate"][0] == STEP_SKIP and "không có mục" in steps["certificate"][1]
     assert reports[-1][0] == JOB_SAVED
+
+
+def test_video_uploaded_and_waits_for_bar(tmp_path):
+    from tests.test_products import make_mp4
+
+    video = make_mp4(tmp_path / "clip_2.mp4", seconds=20)
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_required_attrs=1&video_upload_ms=5000", auto_save=True, user_saves=False,
+                  video=str(video)))
+    assert steps["video"][0] == STEP_OK and "clip_2.mp4" in steps["video"][1], steps["video"]
+    assert saved["video"] == "clip_2.mp4"
+    assert reports[-1][0] == JOB_SAVED
+
+
+def test_video_error_warns_and_no_auto_save(tmp_path):
+    from tests.test_products import make_mp4
+
+    video = make_mp4(tmp_path / "clip.mp4", seconds=20)
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_required_attrs=1&video_error=1&video_upload_ms=1500", auto_save=True,
+                  user_saves=True, video=str(video)))
+    assert steps["video"][0] == STEP_WARN and "thất bại" in steps["video"][1], steps["video"]
+    assert not any(k == "save" and "Đã bấm Lưu" in d for k, s, d in history)

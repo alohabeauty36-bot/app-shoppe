@@ -179,3 +179,21 @@ def test_size_paste_full_string_splits(app):
     dlg.size_rong.textEdited.emit("20x30x40")       # không ghi đơn vị: giữ đơn vị đang chọn
     assert (dlg.size_rong.text(), dlg.size_dai.text(), dlg.size_cao.text()) == ("20", "30", "40")
     assert dlg.size_unit.currentText() == "mm"
+
+
+def test_video_folder_card(app, tmp_path):
+    from tests.test_products import make_mp4
+
+    folder = tmp_path / "video"
+    folder.mkdir()
+    make_mp4(folder / "v1.mp4", 20)
+    make_mp4(folder / "v2.mp4", 30)
+    make_mp4(folder / "ngan.mp4", 4)
+    p = _good(tmp_path)
+    dlg = ProductDialog(None, p)
+    assert "Để trống" in dlg.video_hint.text()                      # không bắt buộc
+    dlg.video_folder.setText(str(folder))
+    dlg._revalidate()
+    assert "2 video hợp lệ" in dlg.video_hint.text() and "ngan.mp4" in dlg.video_hint.text()
+    dlg._save()
+    assert dlg.result_product.video_folder == str(folder)

@@ -26,6 +26,17 @@
 </div>
 
 <div id="step2" class="hidden">
+  <!-- Video sản phẩm giống trang thật: ô "Thêm video" (MP4), thanh tải rồi hiện video. -->
+  <div data-product-edit-field-unique-id="video" class="product-video-manager edit-row">
+    <div class="edit-label edit-title"><div>Video sản phẩm</div></div>
+    <div class="edit-main"><div class="video-main"><div class="video-manager" id="videoMgr">
+      <div class="shopee-file-upload" id="videoEmpty"><div class="eds-upload">
+        <input type="file" accept="video/mp4" id="videoInput" style="display:none"><span>Thêm video</span></div></div>
+    </div>
+    <div class="video-manager-remark"><ul><li>Size: Max 30MB, resolution should not less than 1x1px</li>
+      <li>Độ dài: 10s-60s</li><li>Định dạng: MP4</li>
+      <li>Lưu ý: sản phẩm có thể hiển thị trong khi video đang được xử lý.</li></ul></div></div></div>
+  </div>
   <div data-product-edit-field-unique-id="category" class="product-category-box"><span id="cat"></span></div>
   <!-- Thông tin chi tiết giống trang thật: mỗi ô là .attribute-select-item; danh sách mở ra ở cuối trang. -->
   <div data-product-edit-field-unique-id="brandAndAttributes" id="attrBox"></div>
@@ -180,6 +191,22 @@
     document.addEventListener('mousedown', e => { if (!pop.contains(e.target) && !sel.contains(e.target)) pop.classList.add('hidden'); });
     $('attrBox').appendChild(item);
   });
+  // ---- Video sản phẩm
+  const VIDEO_MS = Number(params.get('video_upload_ms') || 3000);
+  $('videoInput').addEventListener('change', e => {
+    const f = e.target.files[0]; if (!f) return;
+    $('videoEmpty').classList.add('hidden');
+    const up = el('div', 'video-uploading'); const bar = el('div', 'eds-progress'); bar.appendChild(el('div', 'eds-progress-bar'));
+    up.appendChild(bar); up.appendChild(el('span', 'percent', '35%')); $('videoMgr').appendChild(up);
+    setTimeout(() => {
+      up.remove();
+      if (params.has('video_error')) { $('videoMgr').appendChild(el('div', 'video-error', 'Tải video thất bại, vui lòng thử lại')); return; }
+      const done = el('div', 'video-item'); done.appendChild(el('div', 'video-cover', '▶ ' + f.name));
+      done.appendChild(el('div', 'video-tip', 'Đang xử lý video')); $('videoMgr').appendChild(done);
+      window.videoName = f.name;
+    }, VIDEO_MS);
+  });
+
   // ---- Chứng từ sản phẩm
   let certCount = 0;
   $('certOpen').addEventListener('click', () => $('certModal').classList.remove('hidden'));
@@ -218,6 +245,7 @@
       brand: window.attrValues['Thương hiệu'][0] || '',
       attrs: JSON.parse(JSON.stringify(window.attrValues)),
       cert: window.certData || null,
+      video: window.videoName || '',
       name: $('name').value,
       description: document.querySelector('.ql-editor').innerText,
       price: document.querySelector('[data-product-edit-field-unique-id="price"] input').value,

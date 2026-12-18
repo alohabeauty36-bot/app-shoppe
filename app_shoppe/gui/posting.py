@@ -19,7 +19,7 @@ from ..db import (
     STEP_SKIP,
 )
 from ..images import ImageError, frame_file, pick_images
-from ..products import Product
+from ..products import Product, pick_video
 from ..shopee_poster import PostOptions, PostPayload, ShopeePoster, capture_diagnostics, load_config
 from .. import paths
 
@@ -54,6 +54,8 @@ def build_payload(job_id: int, product: Product, default_price: int | None,
         attributes=product.shopee_attributes(),
         cert_number=product.cert_number.strip(),
         cert_files=[str(f) for f in product.certificate_files()],
+        video=str(pick_video(product.video_folder) or ""),
+        video_folder=product.video_folder.strip(),
     )
 
 

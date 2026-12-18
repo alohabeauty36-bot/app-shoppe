@@ -58,6 +58,7 @@ from ..products import (
     parse_int,
     parse_positive_number,
     parse_weight_grams,
+    scan_videos,
     split_cert_files,
     split_dimensions,
     validate,
@@ -75,7 +76,7 @@ class Section:
 
 SECTIONS = [
     Section("basic", "Thông tin cơ bản", "Tên, dòng sản phẩm, mô tả", "file"),
-    Section("images", "Hình ảnh", "Ảnh đại diện + 8 ảnh", "image"),
+    Section("images", "Hình ảnh", "9 ảnh + video", "image"),
     Section("shipping", "Vận chuyển", "Trọng lượng, kích thước", "truck"),
     Section("sales", "Giá & kho hàng", "Giá, kho, SKU", "tag"),
     Section("detail", "Thông tin chi tiết", "Thương hiệu, xuất xứ...", "list"),
@@ -86,7 +87,7 @@ SECTION_INDEX = {s.key: i for i, s in enumerate(SECTIONS)}
 # ô (Issue.field) -> mục chứa ô đó
 FIELD_SECTION = {
     "name": "basic", "description": "basic",
-    "cover": "images", "gallery": "images",
+    "cover": "images", "gallery": "images", "video": "images",
     "weight": "shipping", "size": "shipping",
     "price": "sales", "stock": "sales",
     "attributes": "detail",
@@ -527,14 +528,17 @@ class ProductDialog(QDialog):
         w.setLayout(form)
         return w
 
-    def _folder_card(self, title: str, sub: str, field: str, dialog_title: str):
+    def _folder_card(self, title: str, sub: str, field: str, dialog_title: str, required: bool = True,
+                     placeholder: str = r"vd D:\Anh san pham\Tra ABC"):
         card = QFrame()
         card.setObjectName("SubCard")
-        head = QLabel(f"{title} <span style='color:{theme.PRIMARY}'>*</span>")
+        star = f" <span style='color:{theme.PRIMARY}'>*</span>" if required else \
+            " <span style='color:gray;font-weight:normal'>(không bắt buộc)</span>"
+        head = QLabel(f"{title}{star}")
         head.setObjectName("SubCardTitle")
         sub_label = QLabel(sub)
         sub_label.setObjectName("FieldHint")
-        edit = self._edit(field, r"vd D:\Anh san pham\Tra ABC")
+        edit = self._edit(field, placeholder)
         edit.setClearButtonEnabled(True)
         pick = QPushButton(theme.icon("folder"), "Chọn...")
         pick.setAutoDefault(False)
@@ -569,6 +573,12 @@ class ProductDialog(QDialog):
             "Thư mục ảnh sản phẩm", f"Ảnh 2–9: lấy ngẫu nhiên {GALLERY_NEED} ảnh không trùng nhau "
                                     f"(cần ít nhất {GALLERY_NEED} ảnh .jpg/.png).",
             "gallery", "Chọn thư mục ảnh sản phẩm (8 ảnh)")
+        video_card, self.video_folder, self.video_hint, self.video_strip, self.video_open = self._folder_card(
+            "Thư mục video", "Mỗi lần đăng lên mỗi shop lấy ngẫu nhiên 1 video trong thư mục này. "
+                             "Shopee nhận video MP4, tối đa 30MB, dài 10–60 giây.",
+            "video", "Chọn thư mục video", required=False, placeholder=r"vd D:\Video san pham\Tra ABC")
+        self.video_strip.hide()
+        self._video_cache: dict = {}
         self.preview_btn = QPushButton(theme.icon("image"), "Xem thử 9 ảnh với khung của shop...")
         self.preview_btn.setAutoDefault(False)
         self.preview_btn.clicked.connect(self._preview_images)
@@ -576,7 +586,7 @@ class ProductDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.addWidget(self.preview_btn)
         btn_row.addStretch(1)
-        return _stack(cover_card, gallery_card, _info(
+        return _stack(cover_card, gallery_card, video_card, _info(
             "Có thể dùng chung một thư mục cho cả hai, khi đó thư mục cần ít nhất 9 ảnh. "
             "Khung ảnh đặt riêng cho từng shop ở trang Profile / Shop → Sửa."), btn_row)
 
@@ -775,6 +785,7 @@ class ProductDialog(QDialog):
         self.ingredients.setPlainText(p.ingredients)
         self.pack.setText(p.pack_spec)
         self.cover_folder.setText(p.cover_folder)
+        self.video_folder.setText(p.video_folder)
         self.folder.setText(p.image_folder)
         self.weight.setText(p.weight_text)
         self._set_size(p.size_text)
@@ -801,6 +812,7 @@ class ProductDialog(QDialog):
         p.pack_spec = self.pack.text().strip()
         p.image_folder = normalize_folder(self.folder.text())
         p.cover_folder = normalize_folder(self.cover_folder.text())
+        p.video_folder = normalize_folder(self.video_folder.text())
         p.weight_text = self.weight.text().strip()
         p.size_text = self._size_text()
         p.price = parse_int(self.price.text())
@@ -897,6 +909,30 @@ class ProductDialog(QDialog):
                 strip.show_folder(folder)
         self.preview_btn.setEnabled(not any(i.field in ("cover", "gallery") and i.level == "error"
                                             for i in self._issues))
+        # Video (không bắt buộc)
+        vfolder = p.video_folder
+        v_is_dir = bool(vfolder) and Path(vfolder).is_dir()
+        self.video_open.setEnabled(v_is_dir)
+        if not vfolder:
+            self.video_hint.show_text("Để trống nếu không đăng video.")
+        elif not v_is_dir:
+            self.video_hint.show_text("Không thấy thư mục này - sẽ đăng không có video.", "warn")
+        else:
+            try:
+                key = (vfolder, Path(vfolder).stat().st_mtime_ns)
+            except OSError:
+                key = (vfolder, 0)
+            if key not in self._video_cache:
+                self._video_cache = {key: scan_videos(vfolder)}
+            good, bad = self._video_cache[key]
+            skipped = ("; bỏ qua " + ", ".join(f"{f.name} ({why})" for f, why in bad[:2])
+                       + (" ..." if len(bad) > 2 else "")) if bad else ""
+            if good:
+                self.video_hint.show_text(f"{len(good)} video hợp lệ - mỗi lần đăng chọn ngẫu nhiên 1{skipped}",
+                                          "warn" if bad else "ok")
+            else:
+                self.video_hint.show_text("Không có video MP4 hợp lệ (≤30MB, 10–60 giây) - sẽ đăng không có video"
+                                          + skipped, "warn")
 
         # Vận chuyển
         g = parse_weight_grams(p.weight_text)

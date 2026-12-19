@@ -31,7 +31,7 @@ async def _launch(p):
 
 async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, plan=None, extra=None,
                     brand: str = "", attributes: dict | None = None, cert: tuple | None = None,
-                    video: str = "", video_folder: str = ""):
+                    video: str = "", video_folder: str = "", category: str = "", learned: list | None = None):
     from playwright.async_api import async_playwright
 
     html = FIXTURE.read_text(encoding="utf-8")
@@ -47,6 +47,7 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, pla
                           description="Trà hoa cúc thơm dịu.\nThành phần: Hoa cúc, cỏ ngọt",
                           images=images, price=125000, stock=50, weight_g=120, dims=(10, 15, 5), sku="TRA-01")
     payload.attributes = dict(attributes or {})
+    payload.category = category
     payload.video, payload.video_folder = video, video_folder or (str(Path(video).parent) if video else "")
     if cert is not None:
         payload.cert_number, payload.cert_files = cert[0], list(cert[1])
@@ -58,7 +59,8 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, pla
         steps[key] = (status, detail)
         history.append((key, status, detail))
 
-    poster = ShopeePoster(lambda j, s, n: reports.append((s, n)), on_step)
+    poster = ShopeePoster(lambda j, s, n: reports.append((s, n)), on_step,
+                          learn=lambda j, k, v: learned.append((k, v)) if learned is not None else None)
     opts = PostOptions(auto_save=auto_save, wait_fields_minutes=0.5, watch_minutes=0.5, poll_sec=0.3, brand=brand)
 
     async with async_playwright() as p:
@@ -77,6 +79,8 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, pla
             if page and not page.is_closed():
                 try:  # trang có thể đang chuyển (bấm Lưu) đúng lúc đọc
                     saved = await page.evaluate("window.savedData || null") or saved
+                    if extra is not None:
+                        extra["cat_opened"] = await page.evaluate("window.catOpened || 0")
                     if extra is not None:
                         extra["uploaded"] = await page.evaluate("window.uploadedNames || []") or extra.get("uploaded")
                 except Exception:  # noqa: BLE001
@@ -105,6 +109,7 @@ def test_two_step_form_manual_save(tmp_path):
     assert any(k == "save" and s == STEP_WAIT and "thuộc tính" in d for k, s, d in history)
     assert steps["attributes"][0] == STEP_OK and steps["save"][0] == STEP_OK
     saved.pop("attrs")
+    assert saved.pop("category") == "Thực phẩm và đồ uống > Đồ uống > Trà thảo mộc"
     assert saved.pop("cert") is None
     assert saved.pop("video") == ""
     assert any(k == "video" and s == STEP_SKIP for k, s, d in history)
@@ -321,3 +326,60 @@ def test_video_error_warns_and_no_auto_save(tmp_path):
                   user_saves=True, video=str(video)))
     assert steps["video"][0] == STEP_WARN and "thất bại" in steps["video"][1], steps["video"]
     assert not any(k == "save" and "Đã bấm Lưu" in d for k, s, d in history)
+
+
+# ------------------------------------------------------------------ ngành hàng
+def _cat_run(tmp_path, category, query="?no_required_attrs=1", auto_save=True, user_saves=False):
+    learned, extra = [], {}
+    reports, steps, history, saved = asyncio.run(_run_flow(
+        tmp_path, query, auto_save=auto_save, user_saves=user_saves, category=category, learned=learned, extra=extra))
+    return reports, steps, history, saved, learned, extra
+
+
+def test_category_picked_level_by_level(tmp_path):
+    path = "Thực phẩm và đồ uống > Đồ uống > Trà"     # Shopee gợi ý "Trà thảo mộc" -> app đổi sang "Trà"
+    reports, steps, history, saved, learned, extra = _cat_run(tmp_path, path)
+    assert steps["category"][0] == STEP_OK and "chọn từng cấp" in steps["category"][1], steps["category"]
+    assert saved["category"] == path
+    assert saved["price"] == "125000" and saved["w"] == "10"     # các ô sau vẫn được điền
+    assert reports[-1][0] == JOB_SAVED                            # chọn được -> vẫn tự bấm Lưu
+    assert learned == [("category", path)]
+
+
+def test_category_leaf_only_uses_search(tmp_path):
+    reports, steps, history, saved, learned, extra = _cat_run(tmp_path, "cà phê")
+    assert steps["category"][0] == STEP_OK and "tìm theo tên" in steps["category"][1], steps["category"]
+    assert saved["category"] == "Thực phẩm và đồ uống > Đồ uống > Cà phê"
+
+
+def test_category_already_right_does_not_open_picker(tmp_path):
+    reports, steps, history, saved, learned, extra = _cat_run(tmp_path, "Đồ uống > Trà thảo mộc")
+    assert steps["category"][0] == STEP_OK and "Đã đúng" in steps["category"][1], steps["category"]
+    assert extra.get("cat_opened") == 0
+
+
+def test_category_not_found_falls_back_to_user(tmp_path, monkeypatch):
+    reports, steps, history, saved, learned, extra = _cat_run(
+        tmp_path, "Thực phẩm và đồ uống > Đồ uống > Sữa hạt", user_saves=True)
+    assert steps["category"][0] == STEP_WARN, steps["category"]
+    assert "Không tìm thấy" in steps["category"][1] and "Trà thảo mộc" in steps["category"][1]
+    # không tự bấm Lưu khi chưa chọn được ngành hàng; người dùng bấm Lưu -> app nhớ ngành hàng lúc lưu
+    assert any(k == "save" and s == STEP_WAIT and "không tự bấm" in d for k, s, d in history)
+    assert saved["category"] == "Thực phẩm và đồ uống > Đồ uống > Trà thảo mộc"
+    assert learned == [("category", "Thực phẩm và đồ uống > Đồ uống > Trà thảo mộc")]
+    dumps = list((tmp_path / "data" / "diagnostics").glob("nganh_hang_luot1_*.html"))
+    assert dumps and "Chỉnh sửa Ngành hàng" in dumps[0].read_text(encoding="utf-8")
+
+
+def test_category_picker_missing(tmp_path):
+    reports, steps, history, saved, learned, extra = _cat_run(
+        tmp_path, "Thực phẩm và đồ uống > Đồ uống > Trà", query="?no_required_attrs=1&cat_no_modal=1",
+        user_saves=True)
+    assert steps["category"][0] == STEP_WARN and "không thấy bảng chọn" in steps["category"][1]
+    assert reports[-1][0] == JOB_SAVED
+
+
+def test_learns_shopee_suggestion_when_product_has_no_category(tmp_path):
+    reports, steps, history, saved, learned, extra = _cat_run(tmp_path, "")
+    assert learned == [("category", "Thực phẩm và đồ uống > Đồ uống > Trà thảo mộc")]
+    assert "nhớ" in [d for k, s, d in history if k == "category"][0]

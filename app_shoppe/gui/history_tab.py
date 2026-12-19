@@ -36,6 +36,7 @@ from ..db import (
     JOB_FILLED,
     JOB_NEED_CATEGORY,
     JOB_SAVED,
+    JOB_SCHEDULED,
     STEP_ERROR,
     STEP_OK,
     STEP_PENDING,
@@ -74,7 +75,7 @@ STEP_STYLE = {  # biểu tượng, màu chữ, màu nền
 ATTENTION_JOBS = (JOB_NEED_CATEGORY, JOB_FILLED)
 JOB_PILLS = {JOB_SAVED: "success", JOB_EXISTS: "teal", JOB_ERROR: "danger", JOB_CLOSED: "brown",
              JOB_NEED_CATEGORY: "warning",
-             JOB_FILLED: "info"}
+             JOB_FILLED: "info", JOB_SCHEDULED: "purple"}
 STEP_PILLS = {STEP_PENDING: "neutral", STEP_RUNNING: "info", STEP_OK: "success", STEP_WARN: "warning",
               STEP_ERROR: "danger", STEP_WAIT: "purple", STEP_SKIP: "neutral"}
 
@@ -109,7 +110,9 @@ class HistoryTab(QWidget):
         tb.add("Xem tab", self.show_tab, "eye", "Chuyển tới tab Shopee của lượt đang chọn")
         tb.add("Đăng lại", self.retry, "refresh", "Tạo lượt đăng mới cho các lượt đang chọn (sau khi đã xử lý lỗi)",
                primary=True)
-        tb.add("Hủy lượt đăng", self.cancel, "ban")
+        tb.add("Chạy ngay", self.run_now, "play",
+               "Lượt \"Chờ đến giờ\" đang chọn: chạy luôn, bỏ qua nhịp (khung giờ, hạn mức, thời gian nghỉ)")
+        tb.add("Hủy lượt đăng", self.cancel, "ban", "Hủy lượt đang chạy hoặc đang chờ đến giờ")
         tb.addSeparator()
         tb.add("Xóa lịch sử đã xong", self.clear, "clear")
         tb.add("Làm mới", self.refresh, "refresh")
@@ -271,7 +274,8 @@ class HistoryTab(QWidget):
             ("chờ bạn thao tác", waiting_user, "purple" if waiting_user else None),
             ("có lỗi / cần kiểm tra", with_problems, "danger" if with_problems else None),
             ("đã lưu", counts.get(JOB_SAVED, 0), "success"),
-        ] + ([("đã có sẵn, không đăng", counts[JOB_EXISTS], "teal")] if counts.get(JOB_EXISTS) else []))
+        ] + ([("đã có sẵn, không đăng", counts[JOB_EXISTS], "teal")] if counts.get(JOB_EXISTS) else [])
+          + ([("chờ đến giờ", counts[JOB_SCHEDULED], "purple")] if counts.get(JOB_SCHEDULED) else []))
         tabs = getattr(self.main, "tabs", None)
         if tabs is not None:
             idx = tabs.indexOf(self)
@@ -410,8 +414,13 @@ class HistoryTab(QWidget):
             QMessageBox.information(self, "Đăng lại", msg)
         self.main.status(msg.replace("\n", " "), 10000)
 
+    def run_now(self) -> None:
+        ids = self.selected_ids()
+        n = self.main.posting.run_now(ids)
+        self.main.status(f"Chạy ngay {n} lượt" if n else "Hãy chọn lượt đang \"Chờ đến giờ\"", 8000)
+
     def cancel(self) -> None:
-        ids = [i for i in self.selected_ids() if i in self.main.posting.active]
+        ids = [i for i in self.selected_ids() if self.main.posting.can_cancel(i)]
         if not ids:
             return
         ok, _ = ask_yes_no(self, "Hủy lượt đăng", f"Hủy {len(ids)} lượt đăng? Tab đã mở sẽ giữ nguyên.")

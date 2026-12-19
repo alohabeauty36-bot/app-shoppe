@@ -543,14 +543,21 @@ class MainWindow(QMainWindow):
     def is_opening(self, pid: int) -> bool:
         return pid in self.preparing or pid in self.open_queue or self.browser.is_busy(pid)
 
-    def open_ids(self, requested: list[int]) -> list[int]:
-        """Mở các profile (có hỏi xác nhận nếu cần). Trả về các profile đã mở hoặc đang được mở."""
+    def open_ids(self, requested: list[int], interactive: bool = True, allow_no_proxy: bool = False) -> list[int]:
+        """Mở các profile (có hỏi xác nhận nếu cần). Trả về các profile đã mở hoặc đang được mở.
+
+        interactive=False (lượt đăng theo lịch, có thể không ai ngồi máy): không hiện hộp thoại nào;
+        profile chưa có proxy chỉ mở khi allow_no_proxy, profile proxy lỗi thì không mở.
+        """
         already = [i for i in requested if self.browser.is_open(i) or self.is_opening(i)]
         ids = [i for i in requested if i in self.profiles and i not in already]
         if not ids:
             return already
         no_proxy = [i for i in ids if self.profiles[i].proxy is None]
-        if no_proxy:
+        if no_proxy and not interactive:
+            if not allow_no_proxy:
+                ids = [i for i in ids if i not in no_proxy]
+        elif no_proxy:
             names = ", ".join(self.profiles[i].name for i in no_proxy[:5])
             ok, _ = ask_yes_no(self, "Chưa có proxy",
                                f"{len(no_proxy)} profile chưa có proxy ({names}) sẽ dùng IP thật của máy. "
@@ -564,7 +571,7 @@ class MainWindow(QMainWindow):
             if problem:
                 bad.append(f"{p.name}: {problem}")
                 ids.remove(i)
-        if bad:
+        if bad and interactive:
             QMessageBox.warning(self, "Không mở được", "\n".join(bad))
         if not ids:
             return already
@@ -842,9 +849,14 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802
         opened = self.browser.open_ids()
         active_jobs = self.posting.active_count()
-        if (opened or active_jobs) and not self._force_quit:
+        scheduled = self.posting.scheduled_count()
+        if (opened or active_jobs or scheduled) and not self._force_quit:
             extra = f"\nCòn {active_jobs} lượt đăng sản phẩm chưa xong." if active_jobs else ""
-            ok, _ = ask_yes_no(self, "Thoát", f"Đang mở {len(opened)} trình duyệt.{extra}\nĐóng tất cả và thoát?")
+            if scheduled:
+                extra += (f"\nCòn {scheduled} lượt \"Chờ đến giờ\": các lượt này chỉ chạy khi app đang mở "
+                          "(mở lại app thì app chạy tiếp, vẫn giữ nhịp).")
+            head = f"Đang mở {len(opened)} trình duyệt." if opened else "Thoát app?"
+            ok, _ = ask_yes_no(self, "Thoát", f"{head}{extra}\nĐóng tất cả và thoát?")
             if not ok:
                 event.ignore()
                 return

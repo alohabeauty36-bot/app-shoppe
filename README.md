@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.12.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.13.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -63,6 +63,7 @@ Dòng 1 là tiêu đề, mỗi dòng sau là một sản phẩm. Trang Sản ph�
 | 8, 9, 10 | *(không bắt buộc)* Giá, Kho hàng, SKU | 125000, 50, TRA-ABC |
 | 11 | **Thư mục ảnh đại diện** | `D:\Anh san pham\Tra ABC\Anh dai dien` |
 | 19 | **Dòng sản phẩm**: Trà / Cà phê / Ngũ cốc / Khác (file mẫu có danh sách chọn; gõ không dấu cũng được, để trống thì app đoán theo tên) | Trà |
+| 21 | **Ngành hàng** trên Shopee (từ 0.13.0, không bắt buộc): các cấp cách nhau bằng `>`, chép đúng như Shopee hiển thị. Để trống: đăng xong lần đầu app tự nhớ | Thực phẩm và đồ uống > Đồ uống > Trà |
 
 - Mô tả đăng lên Shopee = cột 2 + "Thành phần: ..." + "Quy cách: ...". Tối đa 3.000 ký tự.
 - Ảnh (từ 0.6.0): mỗi lần đăng lên mỗi shop dùng **đủ 9 ảnh**, chọn ngẫu nhiên lại cho từng shop:
@@ -94,7 +95,7 @@ Cửa sổ chia thành **5 mục** ở cột trái, bấm để chuyển (hoặc
 | Hình ảnh | Thư mục ảnh đại diện và thư mục ảnh sản phẩm, có **ảnh thu nhỏ**, số ảnh, nút mở thư mục, nút **Xem thử 9 ảnh với khung của shop** |
 | Vận chuyển | Trọng lượng, kích thước hộp gồm **3 ô riêng Rộng – Dài – Cao** và ô **Đơn vị** (cm/mm, từ 0.11.1). Dòng dưới ô cho biết app hiểu thế nào (vd "0,5 kg" → 500 g; 100 × 150 × 50 mm → Rộng 10 × Dài 15 × Cao 5 cm). Dán cả chuỗi "10 x 15 x 5" vào một ô thì app tự tách ra 3 ô; thiếu ô hoặc gõ chữ thì báo lưu ý |
 | Giá & kho hàng | Giá, kho, SKU (gõ chữ vào ô Giá/Kho sẽ báo lỗi) |
-| Thông tin chi tiết | Thương hiệu, Xuất xứ (gõ vài chữ để chọn nhanh), Hạn sử dụng ("1 năm" → 12 tháng), Tên/Địa chỉ tổ chức chịu trách nhiệm sản xuất, đếm ký tự /80 |
+| Thông tin chi tiết | **Ngành hàng trên Shopee** (từ 0.13.0, gõ vài chữ để chọn lại ngành hàng đã dùng ở sản phẩm khác), Thương hiệu, Xuất xứ (gõ vài chữ để chọn nhanh), Hạn sử dụng ("1 năm" → 12 tháng), Tên/Địa chỉ tổ chức chịu trách nhiệm sản xuất, đếm ký tự /80 |
 
 - **Dòng sản phẩm** (từ 0.10.1): sản phẩm mới được app tự chọn theo tên đang gõ ("Cà phê rang xay..." → Cà phê), bấm chọn tay thì app thôi tự đổi. Sản phẩm có từ bản cũ được đoán theo tên một lần khi mở app; không đoán được thì là **Khác**. Trang Sản phẩm có cột **Dòng SP**, ô tìm kiếm tìm được theo dòng (vd gõ "cà phê").
 - Mỗi mục có **huy hiệu**: số thứ tự (chưa xem), **✓** (đủ), **n lưu ý** (vàng, vẫn đăng được), **n lỗi** (đỏ, phải sửa mới đăng được). Lỗi hiện ngay dưới đúng ô.
@@ -114,11 +115,41 @@ Chọn sản phẩm → **Đăng lên shop...** → tích các shop → **Bắt 
 1. Tự mở profile (nếu chưa mở; vẫn kiểm tra proxy trước như bình thường).
 2. Mở trang Thêm sản phẩm. **Bước 1 của Shopee**: tải ảnh (Shopee tự lấy ảnh đầu làm **Ảnh bìa**; nếu ảnh bìa còn trống app tải ảnh đầu vào), điền tên.
 3. Chờ ảnh tải xong rồi tự bấm **Tiếp theo**.
-4. **Bước 2**: Shopee tự gợi ý **Ngành hàng** theo tên (app ghi lại ngành hàng đó để bạn kiểm tra). App điền mô tả, giá, kho, cân nặng, 3 ô kích thước, SKU. Nếu Shopee không gợi ý, app chờ bạn chọn ngành hàng rồi điền tiếp. **Video sản phẩm** (không bắt buộc): chọn **Thư mục video** ở mục Hình ảnh của cửa sổ Thêm/Sửa sản phẩm (hoặc cột 20 "Thư mục video" trong Excel). Mỗi lượt đăng lên mỗi shop app lấy **ngẫu nhiên 1 video** hợp lệ trong thư mục (MP4, tối đa 30MB, dài 10-60 giây - video không đạt thì bỏ qua và báo trong cửa sổ sản phẩm), tải vào ô Video sản phẩm và chờ tải xong. Shopee báo lỗi hoặc quá 5 phút chưa xong thì app cảnh báo và không tự bấm Lưu.
+4. **Bước 2**: **Ngành hàng** (từ 0.13.0): sản phẩm đã có ngành hàng thì app tự chọn (xem mục *Tự chọn Ngành hàng* bên dưới); chưa có thì Shopee tự gợi ý theo tên (app ghi lại để bạn kiểm tra). App điền mô tả, giá, kho, cân nặng, 3 ô kích thước, SKU. Nếu Shopee không gợi ý, app chờ bạn chọn ngành hàng rồi điền tiếp. **Video sản phẩm** (không bắt buộc): chọn **Thư mục video** ở mục Hình ảnh của cửa sổ Thêm/Sửa sản phẩm (hoặc cột 20 "Thư mục video" trong Excel). Mỗi lượt đăng lên mỗi shop app lấy **ngẫu nhiên 1 video** hợp lệ trong thư mục (MP4, tối đa 30MB, dài 10-60 giây - video không đạt thì bỏ qua và báo trong cửa sổ sản phẩm), tải vào ô Video sản phẩm và chờ tải xong. Shopee báo lỗi hoặc quá 5 phút chưa xong thì app cảnh báo và không tự bấm Lưu.
 5. App điền phần **Thông tin chi tiết** theo từng sản phẩm: **Thương hiệu, Xuất xứ, Hạn sử dụng, Tên tổ chức chịu trách nhiệm sản xuất, Địa chỉ tổ chức chịu trách nhiệm sản xuất**. Nhập 5 mục này trong cửa sổ Thêm/Sửa sản phẩm hoặc ở cột 12-16 của file Excel (hoặc đặt đúng tiêu đề cột). Cách chọn: bấm nút gợi ý của Shopee nếu có, không thì mở danh sách, gõ tìm và chọn đúng tên (gõ thiếu dấu vẫn được); chưa có trong danh sách (như **Tên/Địa chỉ tổ chức chịu trách nhiệm sản xuất**, Shopee chưa có sẵn giá trị) thì bấm "+ Thêm thuộc tính mới", gõ giá trị lấy từ phần mềm vào ô "Nhập vào" bằng phím (Shopee chỉ bật nút ✓ khi có phím gõ) rồi bấm ✓ (tối đa 80 ký tự). Riêng **Thương hiệu** phải có sẵn trong danh sách của Shopee; sản phẩm chưa nhập thương hiệu thì dùng ô "Thương hiệu chung" trong cửa sổ Đăng sản phẩm (mặc định Trà Mộc Tâm). Hạn sử dụng gõ "12" hoặc "1 năm" app tự đổi thành "12 tháng". Ô nào không chọn được thì app cảnh báo kèm ảnh chụp và không tự bấm Lưu.
 6. **Chứng từ sản phẩm** (nếu ngành hàng có mục này): app bấm "Thêm Chứng từ", trong popup "Chỉnh sửa Chứng từ Sản phẩm" điền **Số chứng từ**, tải **Tài liệu Giấy phép** (tối đa 3 tệp .jpg/.png/.pdf) và **chờ thanh loading màu xanh dưới từng tệp biến mất** (bộ đếm "Tải tệp lên (n/3)" tăng ngay khi chọn tệp nên không dùng để biết đã tải xong), chọn **Có hiệu lực vĩnh viễn**, rồi chỉ bấm **Xác nhận** khi cả 3 đã xong. Nhập số chứng từ và chọn tệp ở mục "Chứng từ sản phẩm" trong cửa sổ Thêm/Sửa sản phẩm, hoặc cột 17-18 của Excel ("Số chứng từ", "Tài liệu chứng từ": các tệp cách nhau bằng dấu ; hoặc 1 thư mục). Thiếu số hoặc tệp thì app không mở popup; popup chưa đủ thì app không bấm Xác nhận mà để nguyên cho bạn làm tiếp, kèm cảnh báo.
 7. App liệt kê các **thuộc tính bắt buộc** còn trống (Thương hiệu, Xuất xứ, Hạn sử dụng...). Bạn điền rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app chỉ tự bấm khi mọi bước đều xong và không còn thuộc tính bắt buộc trống.
 8. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp. (Nếu bạn bấm **Hủy** trên Shopee, trang cũng rời form: hãy kiểm tra lại trong danh sách sản phẩm.)
+
+### Tự chọn Ngành hàng (từ 0.13.0)
+
+Mỗi sản phẩm lưu một **Ngành hàng** (vd `Thực phẩm và đồ uống > Đồ uống > Trà`). Nhập ở cửa sổ Sửa sản phẩm → mục **Thông tin chi tiết**, hoặc cột 21 "Ngành hàng" trong Excel. Nhưng thường **không cần nhập**:
+
+- **App tự nhớ**: sản phẩm chưa có ngành hàng, khi Shopee nhận sản phẩm (trang rời form) app lưu lại ngành hàng lúc bấm Lưu (Shopee gợi ý hoặc bạn chọn). Các lần đăng sau, lên các shop khác, app tự chọn ngành hàng đó. Bước Ngành hàng trong Theo dõi đăng ghi "App đã nhớ ngành hàng này cho sản phẩm".
+- Cách chọn: sang bước 2, nếu ô Ngành hàng đã đúng thì thôi; sai hoặc trống thì app bấm vào ô, trong bảng chọn bấm lần lượt từng cấp rồi bấm **Xác nhận**. Chỉ ghi tên cấp cuối (vd `Trà`) thì app gõ tên đó vào ô tìm kiếm của bảng chọn và chọn kết quả khớp. Không phân biệt hoa/thường, có dấu hay không.
+- Không chọn được (tên không có trong bảng chọn, Shopee đổi giao diện): app bấm Hủy, để nguyên ngành hàng Shopee đang gợi ý, báo **⚠ Cần kiểm tra** kèm ảnh chụp và **không tự bấm Lưu**. App lưu bảng chọn vào `data/diagnostics/nganh_hang_luot<ID>_....html` để chỉnh lại. Cấu hình ở mục `category` trong `data/shopee_form.json` (tên nút Xác nhận/Hủy, chữ tiêu đề bảng chọn, thời gian chờ).
+- Lưu với ngành hàng khác ngành hàng đã lưu trong sản phẩm (bạn đổi tay trong tab): app **không ghi đè**, chỉ báo ⚠ để bạn xem cái nào đúng.
+- Mẹo: đăng 1 sản phẩm mới lên 1 shop trước, kiểm tra ngành hàng rồi Lưu. Từ đó các shop còn lại tự chọn đúng. Khi bật **Đăng theo nhịp**, mỗi shop đăng các sản phẩm theo thứ tự ngẫu nhiên nên phần lớn lượt sau đã có ngành hàng được nhớ từ shop trước.
+
+> Phần chọn ngành hàng được kiểm thử trên trang mô phỏng. Lần đầu chạy trên Shopee thật, hãy xem bước Ngành hàng trong Theo dõi đăng. Nếu báo "Không tìm thấy..." hay "không thấy bảng chọn", gửi ảnh chụp + file `nganh_hang_luot...html` để chỉnh.
+
+### Đăng theo nhịp (từ 0.13.0)
+
+Trong cửa sổ **Đăng sản phẩm lên shop**, khung **Đăng theo nhịp** (mặc định bật):
+
+| Ô | Ý nghĩa | Mặc định |
+|---|---|---|
+| Mỗi shop tối đa ... lượt / ngày | Đủ số lượt trong ngày thì lượt còn lại dời sang ngày sau. 0 = không giới hạn | 10 |
+| Nghỉ giữa 2 lượt (cùng shop) từ ... đến ... phút | Mỗi lần nghỉ một khoảng ngẫu nhiên trong đó | 3 - 8 phút |
+| Chỉ chạy trong khung giờ | Ngoài khung giờ thì chờ tới đầu khung giờ hôm sau (lệch ngẫu nhiên vài phút) | 08:00 - 22:00 |
+
+- Dòng tím trong khung báo trước lịch: "Dự kiến 60 lượt: hôm nay 20 lượt, ngày mai 20 lượt, 21/12 20 lượt".
+- Bấm **Bắt đầu đăng**: các lượt hiện **Chờ đến giờ** (màu tím) trong Theo dõi đăng, cột Ghi chú có giờ dự kiến. Các shop chạy song song, nhưng trên **mỗi shop** các lượt cách nhau bằng thời gian nghỉ. Mỗi shop đăng các sản phẩm theo **thứ tự ngẫu nhiên** khác nhau.
+- Hạn mức tính cả các lượt đã chạy trước đó trong ngày (kể cả lượt đăng không theo nhịp). Lượt thấy shop có sẵn sản phẩm (không đăng) thì không tính. "Xóa lịch sử đã xong" không làm mất số lượt đã chạy trong ngày.
+- Tới giờ, app kiểm tra lại khung giờ, hạn mức và thời gian nghỉ rồi mới chạy. Ví dụ: tắt app qua đêm, sáng mở lại thấy nhiều lượt quá giờ, app không chạy dồn mà rải lại, mỗi shop 1 lượt rồi nghỉ, cột Ghi chú ghi "Dời tới ... (lý do)".
+- **App phải đang mở** thì lượt mới chạy. Tắt app vẫn giữ các lượt Chờ đến giờ; mở lại là chạy tiếp. Tới giờ mà trình duyệt của shop đang đóng thì app tự mở, không hiện hộp thoại nào. Shop chưa có proxy chỉ được tự mở nếu bạn đồng ý khi bấm Bắt đầu đăng.
+- Theo dõi đăng: **Chạy ngay** chạy luôn các lượt Chờ đến giờ đang chọn (bỏ qua nhịp); **Hủy lượt đăng** hủy cả lượt chưa tới giờ. Tạo lại lượt cho cặp sản phẩm - shop đang có trong lịch chờ thì app bỏ qua, không tạo trùng.
+- Tắt khung Đăng theo nhịp: chạy ngay tất cả như các bản trước.
 
 ### Tình trạng theo shop và nhật ký đăng (từ 0.11.0)
 
@@ -256,7 +287,8 @@ app_shoppe/
   secret.py         mã hóa mật khẩu (DPAPI)
   csv_io.py         nhập/xuất CSV
   learn.py          học cách điền form từ file ghi thao tác của extension
-  products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước, kiểm tra
+  products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước/ngành hàng, kiểm tra
+  pacing.py         đăng theo nhịp: xếp lịch theo hạn mức / ngày, nghỉ ngẫu nhiên, khung giờ
   shopee_poster.py  điền form Thêm sản phẩm trên Kênh Người Bán, chụp cấu trúc trang
   shop_check.py     trước khi đăng: tìm tên trong trang Sản phẩm của tôi của shop
   backup.py         sao lưu zip
@@ -278,5 +310,5 @@ Chạy test: `python -m pip install -r requirements-dev.txt` rồi `python -m py
 
 ## Dự kiến
 
-- Biến thể nội dung cho từng shop (tên/mô tả khác nhau), chọn ngành hàng tự động theo cột Excel.
+- Biến thể nội dung cho từng shop (tên/mô tả khác nhau).
 - Bảng tổng hợp đơn hàng và tin nhắn.

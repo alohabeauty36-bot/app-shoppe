@@ -139,6 +139,7 @@ class ProductsTab(QWidget):
         self._refresh_timer.setInterval(500)
         self._refresh_timer.timeout.connect(self.refresh_posted)
         main.posting.job_changed.connect(lambda _: self._refresh_timer.start())
+        main.posting.product_learned.connect(lambda _: self.refresh())
         self.refresh()
 
     # ------------------------------------------------------------------ bảng
@@ -217,6 +218,7 @@ class ProductsTab(QWidget):
             check.setToolTip("\n".join(tip))
             cells[C_CHECK] = check
             cells[C_NAME].setToolTip(p.full_description()[:800])
+            cells[C_LINE].setToolTip("Ngành hàng Shopee: " + (p.category or "chưa có (lưu xong lần đầu app tự nhớ)"))
             for col, item in cells.items():
                 self.table.setItem(row, col, item)
         self.table.setSortingEnabled(True)
@@ -250,7 +252,7 @@ class ProductsTab(QWidget):
         for r in range(self.table.rowCount()):
             pid = int(self.table.item(r, C_ID).data(Qt.ItemDataRole.UserRole))
             p = self.products.get(pid)
-            hay = f"{p.name} {p.sku} {p.pack_spec} {p.product_line}".lower() if p else ""
+            hay = f"{p.name} {p.sku} {p.pack_spec} {p.product_line} {p.category}".lower() if p else ""
             self.table.setRowHidden(r, bool(text) and text not in hay)
 
     def _update_actions(self) -> None:
@@ -306,8 +308,12 @@ class ProductsTab(QWidget):
         """Danh sách shop cho nút "Xem thử 9 ảnh" trong hộp thoại sản phẩm."""
         return sorted(self.main.profiles.values(), key=lambda p: (p.group_name, p.name))
 
+    def _categories(self) -> list[str]:
+        """Ngành hàng đã dùng ở các sản phẩm khác (gợi ý khi gõ trong cửa sổ sản phẩm)."""
+        return sorted({p.category for p in self.db.list_products() if p.category})
+
     def add_product(self) -> None:
-        dlg = ProductDialog(self, profiles=self._profiles_for_preview())
+        dlg = ProductDialog(self, profiles=self._profiles_for_preview(), categories=self._categories())
         if dlg.exec() and dlg.result_product:
             self.db.add_product(dlg.result_product)
             self.refresh()
@@ -316,7 +322,8 @@ class ProductsTab(QWidget):
         ids = self.selected_ids()
         if len(ids) != 1:
             return
-        dlg = ProductDialog(self, self.db.get_product(ids[0]), self._profiles_for_preview())
+        dlg = ProductDialog(self, self.db.get_product(ids[0]), self._profiles_for_preview(),
+                            categories=self._categories())
         if dlg.exec() and dlg.result_product:
             self.db.update_product(dlg.result_product)
             self.refresh()
@@ -369,15 +376,25 @@ class ProductsTab(QWidget):
             QMessageBox.information(self, "Đăng sản phẩm", "Chưa có profile/shop nào. Hãy thêm ở tab Profile.")
             return
         dlg = PostDialog(self, self.db, items, profiles, self.main.browser.is_open, self.db.saved_pairs(),
-                         preselect=[profile_id] if profile_id is not None else None)
+                         preselect=[profile_id] if profile_id is not None else None,
+                         preview=self.main.posting.preview)
         if not dlg.exec():
             return
         req = PostRequest(items, dlg.selected_profile_ids, dlg.price_value, dlg.stock_value,
-                          dlg.options, dlg.skip_saved.isChecked())
+                          dlg.options, dlg.skip_saved.isChecked(), pace=dlg.pace, allow_no_proxy=dlg.allow_no_proxy)
         created, skipped = self.main.posting.start(req)
-        msg = f"Đã tạo {created} lượt đăng"
+        if req.pace is not None:
+            from datetime import datetime
+
+            from .. import pacing
+
+            msg = f"Đã xếp lịch {created} lượt đăng"
+            if created:
+                msg += f" ({pacing.summarize(self.main.posting.last_plan, datetime.now())})"
+        else:
+            msg = f"Đã tạo {created} lượt đăng"
         if skipped:
-            msg += f", bỏ qua {skipped} lượt đã đăng trước đó"
+            msg += f", bỏ qua {skipped} lượt đã đăng / đã có trong lịch chờ"
         self.main.status(msg, 15000)
         if created:
             self.main.tabs.setCurrentWidget(self.main.history_tab)

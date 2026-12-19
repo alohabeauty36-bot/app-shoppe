@@ -33,6 +33,7 @@ from typing import Callable
 from . import images as imgs
 from . import paths
 from . import shop_check
+from .products import category_matches, normalize_category, split_category
 from .db import (
     JOB_CANCELLED,
     JOB_CLOSED,
@@ -105,7 +106,18 @@ DEFAULT_CONFIG: dict = {
         "cover_selector": _fid("promotionImages", "input[type=file]"),
         "cover_box_selector": _fid("promotionImages"),
     },
-    "category": {"label": "Ngành hàng", "selector": _fid("category"), "text": ""},
+    # Ngành hàng: bấm ô mở bảng chọn (popup có ô tìm kiếm + các cột cấp 1, 2, 3...), bấm lần lượt từng cấp
+    # rồi bấm Xác nhận. Không thấy theo cột thì gõ tên cấp cuối vào ô tìm kiếm và chọn dòng kết quả khớp.
+    "category": {
+        "label": "Ngành hàng", "selector": _fid("category"), "text": "",
+        "open_selector": "",       # phần tử bấm để mở bảng chọn (trống = bấm vào ô Ngành hàng)
+        "modal_selector": ".eds-modal__content, .eds-modal__box, .eds-modal, [role=dialog]",
+        "modal_title": "Ngành hàng",
+        "confirm_buttons": ["Xác nhận", "Đồng ý", "OK"],
+        "cancel_buttons": ["Hủy", "Đóng"],
+        "level_wait_sec": 0.8,     # chờ cột cấp sau hiện ra sau khi bấm một cấp
+        "search_wait_sec": 1.5,    # chờ kết quả tìm kiếm
+    },
     # Khối thuộc tính (Thương hiệu, Xuất xứ, Hạn sử dụng...): app liệt kê ô bắt buộc để bạn điền.
     "attributes_selector": _fid("brandAndAttributes"),
     # Video sản phẩm (bước 2): ô "Thêm video", nhận 1 tệp MP4 ≤30MB, 10-60 giây.
@@ -221,6 +233,8 @@ class PostPayload:
     # Video sản phẩm: 1 video đã chọn ngẫu nhiên trong thư mục video (rỗng = không có video)
     video: str = ""
     video_folder: str = ""
+    # Ngành hàng đã lưu trong sản phẩm ("Cấp 1 > Cấp 2 > Cấp 3"); trống = để Shopee gợi ý / bạn chọn
+    category: str = ""
 
 
 @dataclass
@@ -241,6 +255,56 @@ StepReporter = Callable[[int, str, str, str, str, str], None]
 
 
 # --------------------------------------------------------------------- JS
+# Tìm 1 dòng trong bảng chọn ngành hàng (chạy với phần tử popup), đánh dấu data-appshoppe-cat="1".
+# mode "item": dòng có đúng tên một cấp (bấm từng cấp); mode "search": dòng kết quả tìm kiếm
+# dạng "A > B > C" khớp đường dẫn (hoặc đúng tên cấp cuối).
+PICK_CATEGORY_JS = r"""
+(root, {name, mode, levels}) => {
+  const norm = s => (s || '').normalize('NFC').replace(/[\s›»>]+$/, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const fold = s => norm(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+  const split = s => (s || '').split(/\s*[>›»]\s*/).map(fold).filter(Boolean);
+  const visible = el => {
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden') return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  document.querySelectorAll('[data-appshoppe-cat]').forEach(e => e.removeAttribute('data-appshoppe-cat'));
+  const want = levels.map(fold);
+  const line = el => (el.innerText || '').trim();
+  const pick = el => el.closest('li, [role=option], [role=treeitem], [class*=item], [class*=option]') || el;
+  const cands = [];
+  for (const el of root.querySelectorAll('li, [role=option], [role=treeitem], p, span, div, a, label')) {
+    if (!visible(el) || el.closest('input, textarea, button, [class*=footer]')) continue;
+    const t = line(el);
+    if (!t || t.includes('\n')) continue;
+    if (mode === 'item') {
+      if (fold(t) !== fold(name)) continue;
+      // bỏ dòng "Đã chọn: A > B" (đường dẫn), chỉ lấy dòng trong các cột
+      const parent = el.parentElement;
+      if (parent && !line(parent).includes('\n') && /[>›»]/.test(line(parent))) continue;
+      cands.push({el, exact: norm(t) === norm(name), depth: 0});
+    } else {
+      const parts = split(t);
+      if (!parts.length) continue;
+      const ok = want.length > 1
+        ? parts.length >= want.length && want.every((w, i) => parts[parts.length - want.length + i] === w)
+        : parts[parts.length - 1] === want[0];
+      if (!ok) continue;
+      cands.push({el, exact: parts.length > 1, depth: parts.length});
+    }
+  }
+  if (!cands.length) return false;
+  // ưu tiên: khớp đúng dấu / có đường dẫn đầy đủ, rồi phần tử nhỏ nhất (trong cùng)
+  cands.sort((a, b) => (b.exact - a.exact) || (b.depth - a.depth));
+  const best = cands.filter(c => c.exact === cands[0].exact && c.depth === cands[0].depth)
+    .filter(c => !cands.some(o => o !== c && c.el.contains(o.el)));
+  const target = pick((best[0] || cands[0]).el);
+  target.setAttribute('data-appshoppe-cat', '1');
+  return true;
+}
+"""
+
 FIND_FIELDS_JS = r"""
 ({key, labels, sel, allowHidden}) => {
   const norm = s => (s || '').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -405,6 +469,10 @@ HINT_FORM = ("Xem ảnh chụp để biết trang đang hiện gì. Nếu Shopee
              "thao tác đăng tay, hoặc bấm \"Chụp cấu trúc trang\" rồi gửi file cho người hỗ trợ.")
 HINT_CATEGORY = ("Bấm \"Xem tab\" để chuyển tới tab Shopee và chọn Ngành hàng. "
                  "App sẽ tự điền các ô còn lại ngay khi chúng hiện ra.")
+HINT_CATEGORY_AUTO = ("App không tự chọn được ngành hàng đã lưu trong sản phẩm. Bấm \"Xem tab\" để chọn đúng ngành hàng "
+                      "trong tab Shopee rồi bấm Lưu. Kiểm tra tên ngành hàng trong cửa sổ Sửa sản phẩm (mục Thông tin "
+                      "chi tiết) có đúng như Shopee hiển thị không. Lần nào cũng lỗi: gửi ảnh chụp và file "
+                      "nganh_hang_luot... trong data/diagnostics cho người phát triển.")
 HINT_SAVE = "Kiểm tra lại các thuộc tính bắt buộc của ngành hàng (thương hiệu, xuất xứ...) rồi bấm Lưu trong tab."
 HINT_SAVE_REJECTED = ("App đã bấm Lưu nhưng Shopee chưa nhận - thường do thiếu ngành hàng hoặc thuộc tính bắt buộc. "
                       "Xem ảnh chụp/tab, bổ sung rồi tự bấm Lưu.")
@@ -708,8 +776,140 @@ class FieldFiller:
 
     async def category_text(self) -> str:
         spec = self.cfg.get("category") or {}
-        text = await self._box_text(spec.get("selector", "")) or ""
-        return text if ">" in text else ""
+        sel = spec.get("selector", "")
+        if not sel:
+            return ""
+        try:
+            loc = self.page.locator(sel)
+            if await loc.count() == 0:
+                return ""
+            raw = await loc.first.inner_text()
+        except Exception:  # noqa: BLE001
+            return ""
+        # Dòng đầu có dấu ">" là ngành hàng đang chọn (bỏ qua chữ hướng dẫn, gợi ý bên dưới).
+        for line in (raw or "").splitlines():
+            if ">" in line or "›" in line:
+                return normalize_category(line)
+        return ""
+
+    async def _category_modal(self):
+        spec = self.cfg["category"]
+        modal = self.page.locator(spec["modal_selector"]).filter(has_text=spec.get("modal_title") or "")
+        n = await modal.count()
+        for i in range(n - 1, -1, -1):
+            if await modal.nth(i).is_visible():
+                return modal.nth(i)
+        return None
+
+    async def _modal_button(self, modal, names: list[str]):
+        for name in names:
+            btn = modal.get_by_role("button", name=name, exact=True)
+            if await btn.count() == 0:
+                btn = modal.get_by_text(name, exact=True)
+            for i in range(await btn.count()):
+                if await btn.nth(i).is_visible():
+                    return btn.nth(i)
+        return None
+
+    async def category_modal_html(self) -> str:
+        modal = await self._category_modal()
+        try:
+            return await modal.evaluate("e => e.outerHTML") if modal is not None else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    async def close_category_modal(self) -> None:
+        modal = await self._category_modal()
+        if modal is None:
+            return
+        btn = await self._modal_button(modal, self.cfg["category"]["cancel_buttons"])
+        if btn is not None:
+            try:
+                await btn.click()
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def select_category(self, path: str) -> tuple[str, str]:
+        """Chọn ngành hàng theo đường dẫn "Cấp 1 > Cấp 2 > Cấp 3" (hoặc chỉ tên cấp cuối).
+
+        Trả về (ok | missing | mismatch, mô tả). Không chọn được thì đóng bảng chọn (bấm Hủy),
+        để nguyên ngành hàng Shopee đang gợi ý.
+        """
+        spec = self.cfg["category"]
+        levels = split_category(path)
+        if not levels:
+            return "missing", "Sản phẩm chưa có ngành hàng"
+        current = await self.category_text()
+        if category_matches(current, path):
+            return "ok", f"Đã đúng ngành hàng: {current}"
+        box = self.page.locator(spec["selector"]) if spec.get("selector") else None
+        if box is None or await box.count() == 0:
+            return "missing", "Không thấy ô Ngành hàng trên trang"
+        box = box.first
+        opener = box.locator(spec["open_selector"]) if spec.get("open_selector") else None
+        if opener is not None and await opener.count():
+            box = opener.first
+        await box.scroll_into_view_if_needed()
+        await box.click()
+        modal = None
+        for _ in range(20):
+            modal = await self._category_modal()
+            if modal is not None:
+                break
+            await asyncio.sleep(0.3)
+        if modal is None:
+            return "missing", "Bấm ô Ngành hàng nhưng không thấy bảng chọn ngành hàng"
+
+        how = ""
+        if len(levels) > 1:
+            picked = 0
+            for name in levels:
+                found = await modal.evaluate(PICK_CATEGORY_JS, {"name": name, "mode": "item", "levels": levels})
+                if not found:
+                    break
+                await self.page.locator('[data-appshoppe-cat="1"]').first.click()
+                picked += 1
+                await asyncio.sleep(float(spec.get("level_wait_sec", 0.8)))
+            if picked == len(levels):
+                how = "chọn từng cấp"
+        if not how:
+            # Tìm theo tên cấp cuối trong ô tìm kiếm của bảng chọn
+            search = modal.locator("input:not([type=hidden]):not([type=checkbox]):not([type=radio])")
+            box_in = None
+            for i in range(await search.count()):
+                if await search.nth(i).is_visible():
+                    box_in = search.nth(i)
+                    break
+            if box_in is not None:
+                await box_in.click()
+                await box_in.fill("")
+                await box_in.press_sequentially(levels[-1], delay=30)
+                await asyncio.sleep(float(spec.get("search_wait_sec", 1.5)))
+                found = await modal.evaluate(PICK_CATEGORY_JS, {"name": levels[-1], "mode": "search",
+                                                                "levels": levels})
+                if found:
+                    await self.page.locator('[data-appshoppe-cat="1"]').first.click()
+                    await asyncio.sleep(float(spec.get("level_wait_sec", 0.8)))
+                    how = "tìm theo tên"
+        if not how:
+            return "missing", (f"Không tìm thấy \"{levels[-1] if len(levels) == 1 else ' > '.join(levels)}\" "
+                               "trong bảng chọn ngành hàng")
+
+        btn = await self._modal_button(modal, spec["confirm_buttons"])
+        if btn is None:
+            return "missing", "Đã chọn ngành hàng nhưng không thấy nút Xác nhận"
+        if not await self.is_clickable(btn):
+            return "missing", "Nút Xác nhận chưa bấm được - có thể chưa chọn tới ngành hàng cấp cuối"
+        await btn.click()
+        current = ""
+        for _ in range(20):
+            await asyncio.sleep(0.3)
+            current = await self.category_text()
+            if await self._category_modal() is None and category_matches(current, path):
+                return "ok", f"App đã chọn ({how}): {current}"
+        if await self._category_modal() is not None:
+            return "missing", "Đã bấm Xác nhận nhưng bảng chọn ngành hàng chưa đóng"
+        return "mismatch", f"Sau khi chọn, ô Ngành hàng là \"{current or '(trống)'}\", không khớp \"{path}\""
 
     # ---------------------------------------------------------- Thông tin chi tiết
     async def _attr_item(self, label: str):
@@ -1139,9 +1339,12 @@ class FieldFiller:
 class ShopeePoster:
     """Quản lý các lượt đăng đang chạy (dùng trong luồng Playwright)."""
 
-    def __init__(self, report: Reporter, step_report: StepReporter | None = None):
+    def __init__(self, report: Reporter, step_report: StepReporter | None = None,
+                 learn: Callable[[int, str, str], None] | None = None):
         self.report = report
         self.step_report = step_report or (lambda *a: None)
+        # Ghi nhớ sau khi Shopee nhận sản phẩm: learn(job_id, "category", ngành hàng lúc lưu)
+        self.learn = learn or (lambda *a: None)
         self._sems: dict[int, asyncio.Semaphore] = {}
         self._pages: dict[int, object] = {}
         self._cancelled: set[int] = set()
@@ -1323,6 +1526,37 @@ class ShopeePoster:
                 return False, 1
             await asyncio.sleep(1.0)
 
+    async def _apply_category(self, page, filler: FieldFiller, job: int, p: PostPayload) -> str:
+        """Chọn ngành hàng đã lưu trong sản phẩm. Trả về ok | failed | none (sản phẩm chưa có ngành hàng)."""
+        if not p.category:
+            return "none"
+        self.report(job, JOB_FILLING, "Chọn ngành hàng")
+        self.step(job, "category", STEP_RUNNING, f"Đang chọn ngành hàng đã lưu: {p.category}")
+        try:
+            status, msg = await filler.select_category(p.category)
+        except Exception as exc:  # noqa: BLE001
+            status, msg = "missing", "Lỗi khi chọn ngành hàng: " + (str(exc).splitlines() or [repr(exc)])[0][:200]
+        if status == "ok":
+            self.step(job, "category", STEP_OK, msg)
+            return "ok"
+        shot = await self.screenshot(page, job, "category")
+        extra = ""
+        html = await filler.category_modal_html()
+        if html:
+            try:
+                folder = paths.data_dir() / "diagnostics"
+                folder.mkdir(parents=True, exist_ok=True)
+                dump = folder / f"nganh_hang_luot{job}_{datetime.now().strftime('%H%M%S')}.html"
+                dump.write_text(html, encoding="utf-8")
+                extra = f". Đã lưu bảng chọn vào {dump.name}"
+            except OSError:
+                pass
+        await filler.close_category_modal()
+        current = await filler.category_text()
+        self.step(job, "category", STEP_WARN,
+                  msg + (f". Đang để ngành hàng: {current}" if current else "") + extra, HINT_CATEGORY_AUTO, shot)
+        return "failed"
+
     async def _check_existing(self, context, p: PostPayload, cfg: dict, opts: PostOptions) -> bool:
         """Tìm tên trong danh sách sản phẩm của shop. Trả về True nếu được đăng tiếp."""
         job = p.job_id
@@ -1398,6 +1632,7 @@ class ShopeePoster:
             return
 
         problems = 0
+        cat_state = "none"     # ok: app đã chọn đúng ngành hàng đã lưu | failed: không chọn được | none
         expected = len(p.images)
         if p.image_plan is not None:
             # Chọn sẵn 1 ảnh đại diện + 8 ảnh; cắt 1:1, gắn khung shop, nén ≤2MB.
@@ -1451,6 +1686,9 @@ class ShopeePoster:
                 problems += step_problems
                 if not ok:
                     return
+                cat_state = await self._apply_category(page, filler, job, p)
+                if cat_state == "failed":
+                    problems += 1
                 self.report(job, JOB_FILLING, "Điền mô tả")
                 continue
             self.step(job, key, STEP_RUNNING)
@@ -1544,9 +1782,17 @@ class ShopeePoster:
             self.step(job, "category", STEP_OK, "Đã chọn" + (f": {category}" if category else
                                                             " (các ô bán hàng đã hiện ra)"))
         elif not asked:
-            if category:
+            if cat_state == "ok" and category and not category_matches(category, p.category):
+                problems += 1
+                self.step(job, "category", STEP_WARN,
+                          f"Ngành hàng đã bị đổi thành \"{category}\" (sản phẩm lưu: {p.category})", HINT_CATEGORY,
+                          await self.screenshot(page, job, "category"))
+            elif cat_state in ("ok", "failed"):
+                pass  # đã báo ở bước chọn ngành hàng
+            elif category:
                 self.step(job, "category", STEP_OK,
-                          f"Shopee tự gợi ý ngành hàng theo tên: {category}. Kiểm tra lại cho đúng trước khi Lưu")
+                          f"Shopee tự gợi ý ngành hàng theo tên: {category}. Kiểm tra lại cho đúng trước khi Lưu. "
+                          "Lưu xong app sẽ nhớ ngành hàng này cho sản phẩm")
             else:
                 self.step(job, "category", STEP_WAIT, "Nhớ chọn đúng Ngành hàng trước khi Lưu", HINT_CATEGORY)
 
@@ -1636,15 +1882,24 @@ class ShopeePoster:
         # Theo dõi: trang rời khỏi form thêm sản phẩm = đã lưu.
         watch_deadline = loop.time() + opts.watch_minutes * 60
         warned_reject = False
+        last_cat = category   # ngành hàng lúc bấm Lưu (đọc liên tục khi còn ở form)
         while True:
             if page.is_closed():
                 self.step(job, "save", STEP_ERROR, "Tab đã đóng mà chưa thấy lưu sản phẩm",
                           "Nếu chưa lưu: chọn lượt này và bấm \"Đăng lại\".")
                 self.report(job, JOB_CLOSED, "Tab đã đóng mà chưa thấy lưu sản phẩm")
                 break
+            if marker in page.url:
+                try:
+                    last_cat = await filler.category_text() or last_cat
+                except Exception:  # noqa: BLE001
+                    pass
             if marker not in page.url:
+                if last_cat:
+                    self.learn(job, "category", last_cat)
                 if not asked and not category:
-                    self.step(job, "category", STEP_OK, "Đã chọn (Shopee đã nhận sản phẩm)")
+                    self.step(job, "category", STEP_OK, "Đã chọn (Shopee đã nhận sản phẩm)"
+                              + (f": {last_cat}" if last_cat else ""))
                 if attrs_missing:
                     self.step(job, "attributes", STEP_OK, "Đã điền (Shopee đã nhận sản phẩm)")
                 self.step(job, "save", STEP_OK, "Shopee đã nhận sản phẩm (trang đã chuyển khỏi form)")

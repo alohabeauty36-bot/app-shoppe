@@ -53,12 +53,14 @@ from ..products import (
     guess_product_line,
     list_images,
     normalize_folder,
+    normalize_category,
     normalize_shelf_life,
     parse_dimensions_cm,
     parse_int,
     parse_positive_number,
     parse_weight_grams,
     scan_videos,
+    split_category,
     split_cert_files,
     split_dimensions,
     validate,
@@ -79,7 +81,7 @@ SECTIONS = [
     Section("images", "Hình ảnh", "9 ảnh + video", "image"),
     Section("shipping", "Vận chuyển", "Trọng lượng, kích thước", "truck"),
     Section("sales", "Giá & kho hàng", "Giá, kho, SKU", "tag"),
-    Section("detail", "Thông tin chi tiết", "Thương hiệu, xuất xứ...", "list"),
+    Section("detail", "Thông tin chi tiết", "Ngành hàng, thương hiệu...", "list"),
     Section("certificate", "Chứng từ sản phẩm", "Số chứng từ, tài liệu", "shield"),
 ]
 SECTION_INDEX = {s.key: i for i, s in enumerate(SECTIONS)}
@@ -90,7 +92,7 @@ FIELD_SECTION = {
     "cover": "images", "gallery": "images", "video": "images",
     "weight": "shipping", "size": "shipping",
     "price": "sales", "stock": "sales",
-    "attributes": "detail",
+    "attributes": "detail", "category": "detail",
     "certificate": "certificate",
 }
 
@@ -299,10 +301,12 @@ class ProductDialog(QDialog):
     profiles: danh sách shop, nếu có thì mục Hình ảnh có nút xem thử 9 ảnh gắn khung.
     """
 
-    def __init__(self, parent, product: Product | None = None, profiles: list | None = None):
+    def __init__(self, parent, product: Product | None = None, profiles: list | None = None,
+                 categories: list[str] | None = None):
         super().__init__(parent)
         self.original = product
         self.profiles = profiles
+        self.categories = sorted({normalize_category(c) for c in (categories or []) if c and c.strip()})
         self.result_product: Product | None = None
         self.setWindowTitle("Sửa sản phẩm" if product else "Thêm sản phẩm")
         self.resize(960, 680)
@@ -673,6 +677,30 @@ class ProductDialog(QDialog):
         w.setLayout(form)
         return w
 
+    def _build_category(self, form: QFormLayout) -> None:
+        self.category = self._edit("category", "vd Thực phẩm và đồ uống > Đồ uống > Trà")
+        self.category.setClearButtonEnabled(True)
+        if self.categories:
+            completer = QCompleter(self.categories, self)
+            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            completer.setFilterMode(Qt.MatchFlag.MatchContains)
+            self.category.setCompleter(completer)
+        self.category_hint = _Hint()
+        lab = _label("Ngành hàng trên Shopee")
+        lab.setContentsMargins(0, 8, 0, 0)
+        form.addRow(lab, _stack(self.category, self.category_hint))
+
+    def _show_category_hint(self) -> None:
+        levels = split_category(self.category.text())
+        if not levels:
+            self.category_hint.show_text("Để trống: Shopee gợi ý theo tên (hoặc bạn chọn trong tab). Lưu xong lần đầu, "
+                                         "app tự nhớ ngành hàng cho các lần đăng sau.")
+        elif len(levels) == 1:
+            self.category_hint.show_text(f"Chỉ có tên cấp cuối: app gõ \"{levels[0]}\" vào ô tìm kiếm ngành hàng và chọn "
+                                         "kết quả khớp. Ghi đủ các cấp (cách nhau bằng >) để chọn chắc chắn hơn.", "warn")
+        else:
+            self.category_hint.show_text("App sẽ chọn: " + " › ".join(levels), "ok")
+
     def _build_detail(self) -> QWidget:
         specs = [
             ("brand", "Thương hiệu", "vd Trà Mộc Tâm",
@@ -690,6 +718,7 @@ class ProductDialog(QDialog):
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
         form.setVerticalSpacing(6)
+        self._build_category(form)
         self.attr_edits: dict[str, QLineEdit] = {}
         self.attr_hints: dict[str, _Hint] = {}
         self.attr_counts: dict[str, _Hint] = {}
@@ -797,6 +826,7 @@ class ProductDialog(QDialog):
         self.shelf_life.setText(p.shelf_life)
         self.maker_name.setText(p.maker_name)
         self.maker_address.setText(p.maker_address)
+        self.category.setText(p.category)
         self.cert_number.setText(p.cert_number)
         self.cert_files.setText(p.cert_files)
         # Chưa có dòng sản phẩm (sản phẩm mới): tự chọn theo tên cho tới khi bạn bấm chọn
@@ -823,6 +853,7 @@ class ProductDialog(QDialog):
         p.shelf_life = self.shelf_life.text().strip()
         p.maker_name = self.maker_name.text().strip()
         p.maker_address = self.maker_address.text().strip()
+        p.category = normalize_category(self.category.text())
         p.cert_number = self.cert_number.text().strip()
         p.cert_files = "; ".join(normalize_folder(x) for x in self.cert_files.text().split(";") if x.strip())
         p.product_line = self.product_line() or guess_product_line(p.name)
@@ -950,6 +981,7 @@ class ProductDialog(QDialog):
               "Để trống: dùng kho mặc định khi đăng, hoặc tự nhập trên Shopee.", p.stock is not None)
 
         # Thông tin chi tiết: báo theo từng ô
+        self._show_category_hint()
         for key, edit in self.attr_edits.items():
             length = len(edit.text().strip())
             over = length > ATTR_MAX

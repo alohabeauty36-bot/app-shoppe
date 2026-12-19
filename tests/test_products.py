@@ -127,6 +127,7 @@ def test_db_migrates_old_database(tmp_path):
     prof.frame_path = "frames/k.png"
     assert db.update_profile(prof).frame_path == "frames/k.png"
     assert db.list_products()[0].cover_folder == ""
+    assert db.list_products()[0].category == ""
     db.close()
 
 
@@ -488,3 +489,47 @@ def test_video_folder_excel_and_db(tmp_path):
     assert prod.read_excel(tpl).products[0].video_folder.endswith("Tra ABC")
     db = Database(tmp_path / "app.db")
     assert db.get_product(db.add_product(p).id).video_folder == p.video_folder
+
+
+@pytest.mark.parametrize("text, levels", [
+    ("Thực phẩm và đồ uống > Đồ uống > Trà", ["Thực phẩm và đồ uống", "Đồ uống", "Trà"]),
+    ("  Thực phẩm và đồ uống›Đồ uống  »  Trà ", ["Thực phẩm và đồ uống", "Đồ uống", "Trà"]),
+    ("Trà", ["Trà"]),
+    ("", []),
+    (None, []),
+])
+def test_split_category(text, levels):
+    assert prod.split_category(text) == levels
+    assert prod.normalize_category(text) == " > ".join(levels)
+
+
+def test_category_matches():
+    cur = "Thực phẩm và đồ uống > Đồ uống > Trà"
+    assert prod.category_matches(cur, "thuc pham va do uong > do uong > tra")
+    assert prod.category_matches(cur, "Trà")                   # chỉ tên cấp cuối
+    assert prod.category_matches(cur, "Đồ uống > Trà")         # thiếu cấp đầu
+    assert not prod.category_matches(cur, "Trà thảo mộc")
+    assert not prod.category_matches(cur, "Sắc đẹp > Đồ uống > Trà")
+    assert not prod.category_matches("", "Trà") and not prod.category_matches(cur, "")
+
+
+def test_category_excel_template_and_db(tmp_path):
+    from app_shoppe.db import Database
+
+    path = tmp_path / "mau.xlsx"
+    prod.write_template(path)
+    p = prod.read_excel(path).products[0]
+    assert p.category == "Thực phẩm và đồ uống > Đồ uống > Trà"
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["Tên sản phẩm", "Mô tả", "Thành phần", "Quy cách", "Thư mục ảnh", "Trọng lượng", "Kích thước",
+               "Ngành hàng"])
+    ws.append(["Cà phê rang xay 500g", "", "", "", "", "500 g", "", "Thực phẩm và đồ uống>Đồ uống>Cà phê"])
+    wb.save(tmp_path / "b.xlsx")
+    q = prod.read_excel(tmp_path / "b.xlsx").products[0]
+    assert q.category == "Thực phẩm và đồ uống > Đồ uống > Cà phê"
+    db = Database(tmp_path / "app.db")
+    saved = db.add_product(q)
+    assert db.get_product(saved.id).category == q.category
+    saved.category = ""
+    assert db.update_product(saved).category == ""

@@ -66,6 +66,17 @@
 </div>
 
 <div class="eds-popper-container" id="poppers"></div>
+<!-- Bảng chọn ngành hàng (mô phỏng): ô tìm kiếm, các cột cấp 1/2/3, dòng "Đã chọn", Hủy / Xác nhận. -->
+<div class="eds-modal__content eds-modal__content--large hidden" id="catModal">
+  <div class="eds-modal__title">Chỉnh sửa Ngành hàng</div>
+  <div class="category-search"><div class="eds-input"><input class="eds-input__input" id="catSearch"
+    placeholder="Vui lòng nhập tối thiểu 1 ký tự"></div></div>
+  <ul class="search-result-list" id="catResults"></ul>
+  <div class="category-selector" id="catCols"></div>
+  <div class="eds-modal__footer"><div class="selected-path">Đã chọn: <span id="catPicked">Chưa chọn ngành hàng</span></div>
+    <button type="button" class="eds-button eds-button--normal" id="catCancel">Hủy</button>
+    <button type="button" class="eds-button eds-button--primary eds-button--disabled" id="catOk" disabled>Xác nhận</button></div>
+</div>
 <div class="eds-modal__content eds-modal__content--normal hidden" id="certModal">
   <div class="eds-modal__title">Chỉnh sửa Chứng từ Sản phẩm</div>
   <div>Sản phẩm này cần bổ sung chứng từ để được đăng bán.</div>
@@ -239,10 +250,58 @@
     $('certModal').classList.add('hidden');
   });
   if (params.has('no_cert')) $('certBox').remove();  // ngành hàng không cần chứng từ
+  // ---- Ngành hàng
+  const TREE = {'Thực phẩm và đồ uống': {'Đồ uống': {'Trà thảo mộc': {}, 'Trà': {}, 'Cà phê': {}, 'Nước giải khát': {}},
+                                         'Đồ ăn vặt': {'Bánh quy': {}}},
+                'Sắc Đẹp': {'Chăm sóc da mặt': {'Sữa rửa mặt': {}}}};
+  let catPath = [];
+  window.catOpened = 0;
+  const node = path => path.reduce((n, k) => n[k], TREE);
+  const renderCols = () => {
+    $('catCols').innerHTML = '';
+    for (let lv = 0; lv <= catPath.length; lv++) {
+      const n = node(catPath.slice(0, lv));
+      const keys = Object.keys(n); if (!keys.length) break;
+      const ul = el('ul', 'category-list');
+      keys.forEach(k => {
+        const li = el('li', 'category-item' + (catPath[lv] === k ? ' selected' : ''));
+        li.appendChild(el('p', 'text-overflow', k));
+        if (Object.keys(n[k]).length) li.appendChild(el('i', 'icon-arrow', '›'));
+        li.addEventListener('click', () => { catPath = catPath.slice(0, lv).concat([k]); renderCols(); });
+        ul.appendChild(li);
+      });
+      $('catCols').appendChild(ul);
+    }
+    $('catPicked').textContent = catPath.length ? catPath.join(' > ') : 'Chưa chọn ngành hàng';
+    const leaf = catPath.length && !Object.keys(node(catPath)).length;
+    $('catOk').disabled = !leaf; $('catOk').classList.toggle('eds-button--disabled', !leaf);
+  };
+  const allPaths = (n, pre) => Object.keys(n).flatMap(k => Object.keys(n[k]).length ? allPaths(n[k], pre.concat([k])) : [pre.concat([k])]);
+  $('catSearch').addEventListener('input', () => setTimeout(() => {
+    const q = $('catSearch').value.trim().toLowerCase(); $('catResults').innerHTML = '';
+    if (!q) return;
+    allPaths(TREE, []).filter(pth => pth[pth.length - 1].toLowerCase().includes(q)).forEach(pth => {
+      const li = el('li', 'search-result-item'); const t = el('div', 'search-result-item__text');
+      pth.forEach((x, i) => { if (i) t.appendChild(document.createTextNode(' > ')); t.appendChild(el('span', i === pth.length - 1 ? 'highlight' : '', x)); });
+      li.appendChild(t); li.addEventListener('click', () => { catPath = pth.slice(); $('catResults').innerHTML = ''; renderCols(); });
+      $('catResults').appendChild(li);
+    });
+  }, 300));
+  document.querySelector('[data-product-edit-field-unique-id="category"]').addEventListener('click', () => {
+    if (params.has('cat_no_modal')) return;
+    window.catOpened++;
+    const cur = $('cat').textContent.split(' > ').filter(Boolean);
+    try { node(cur); catPath = cur; } catch (e) { catPath = []; }
+    $('catSearch').value = ''; $('catResults').innerHTML = '';
+    renderCols(); $('catModal').classList.remove('hidden');
+  });
+  $('catCancel').addEventListener('click', () => $('catModal').classList.add('hidden'));
+  $('catOk').addEventListener('click', () => { $('cat').textContent = catPath.join(' > '); $('catModal').classList.add('hidden'); });
   $('next').addEventListener('click', () => { $('step1').classList.add('hidden'); $('step2').classList.remove('hidden'); });
   $('save').addEventListener('click', () => {
     window.savedData = {
       brand: window.attrValues['Thương hiệu'][0] || '',
+      category: $('cat').textContent,
       attrs: JSON.parse(JSON.stringify(window.attrValues)),
       cert: window.certData || null,
       video: window.videoName || '',

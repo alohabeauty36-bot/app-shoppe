@@ -30,7 +30,8 @@ def _good(tmp_path) -> Product:
                    ingredients="Hoa cúc", pack_spec="30 gói x 3 gam",
                    cover_folder=str(_folder(tmp_path, "cover", 2)), image_folder=str(_folder(tmp_path, "gal", 9)),
                    weight_text="0,5 kg", size_text="10 x 15 x 5", price=125000, stock=50, sku="TRA-ABC",
-                   brand="Trà Mộc Tâm", origin="Việt Nam", shelf_life="1 năm")
+                   brand="Trà Mộc Tâm", origin="Việt Nam", shelf_life="1 năm",
+                   category="Thực phẩm và đồ uống > Đồ uống > Trà")
 
 
 def test_every_issue_field_maps_to_a_section(tmp_path):
@@ -53,7 +54,7 @@ def test_edit_roundtrip_keeps_all_fields(app, tmp_path):
     assert out is not None and out is not p          # bản sao, không sửa sản phẩm gốc khi chưa bấm Lưu
     for attr in ("id", "name", "description", "ingredients", "pack_spec", "cover_folder", "image_folder",
                  "weight_text", "size_text", "price", "stock", "sku", "brand", "origin", "shelf_life",
-                 "cert_number", "cert_files"):
+                 "cert_number", "cert_files", "category"):
         assert getattr(out, attr) == getattr(p, attr), attr
 
 
@@ -197,3 +198,19 @@ def test_video_folder_card(app, tmp_path):
     assert "2 video hợp lệ" in dlg.video_hint.text() and "ngan.mp4" in dlg.video_hint.text()
     dlg._save()
     assert dlg.result_product.video_folder == str(folder)
+
+
+def test_category_field(app, tmp_path):
+    p = _good(tmp_path)
+    dlg = ProductDialog(None, p, categories=["Thực phẩm và đồ uống > Đồ uống > Cà phê", "", p.category])
+    assert dlg.category.text() == p.category
+    assert dlg.category.completer().model().rowCount() == 2
+    assert "App sẽ chọn" in dlg.category_hint.text()
+    dlg.category.setText("Trà")
+    dlg._revalidate()
+    assert "cấp cuối" in dlg.category_hint.text()
+    dlg.category.setText(" Thực phẩm và đồ uống›Đồ uống >Cà phê ")
+    dlg._save()
+    assert dlg.result_product.category == "Thực phẩm và đồ uống > Đồ uống > Cà phê"
+    dlg = ProductDialog(None)
+    assert "Để trống" in dlg.category_hint.text()

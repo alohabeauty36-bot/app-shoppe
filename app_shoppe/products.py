@@ -12,8 +12,9 @@ Cột thêm: Giá, Kho hàng, SKU, Thư mục ảnh đại diện, Thương hi�
 Tên tổ chức chịu trách nhiệm sản xuất, Địa chỉ tổ chức chịu trách nhiệm sản xuất,
 Số chứng từ, Tài liệu chứng từ (tối đa 3 tệp .jpg/.png/.pdf, cách nhau bằng dấu ; hoặc 1 thư mục),
 Dòng sản phẩm (Trà / Cà phê / Ngũ cốc / Khác; để trống thì app đoán theo tên),
-Thư mục video (MP4, tối đa 30MB, dài 10-60 giây) -
-theo thứ tự cột 8 đến 20, hoặc đặt đúng tiêu đề đó ở bất kỳ cột nào sau cột 7.
+Thư mục video (MP4, tối đa 30MB, dài 10-60 giây),
+Ngành hàng Shopee (vd: Thực phẩm và đồ uống > Đồ uống > Trà; để trống thì lần đầu đăng xong app tự nhớ) -
+theo thứ tự cột 8 đến 21, hoặc đặt đúng tiêu đề đó ở bất kỳ cột nào sau cột 7.
 Mỗi lượt đăng dùng 9 ảnh: 1 ảnh đại diện lấy ngẫu nhiên trong thư mục ảnh đại diện
 + 8 ảnh lấy ngẫu nhiên trong thư mục ảnh sản phẩm; có thư mục video thì lấy ngẫu nhiên 1 video.
 """
@@ -78,6 +79,9 @@ class Product:
     cert_files: str = ""        # đường dẫn tệp, cách nhau bằng ";" - hoặc 1 thư mục
     video_folder: str = ""      # thư mục video: mỗi lượt đăng lấy ngẫu nhiên 1 video hợp lệ
     product_line: str = ""      # Dòng sản phẩm: Trà | Cà phê | Ngũ cốc | Khác ("" = chưa chọn)
+    # Ngành hàng trên Shopee, các cấp cách nhau bằng ">" (vd "Thực phẩm và đồ uống > Đồ uống > Trà").
+    # Để trống: Shopee gợi ý / bạn chọn trong tab; lưu xong lần đầu app tự nhớ cho các lần sau.
+    category: str = ""
     source_row: int = 0
     created_at: str = ""
 
@@ -110,6 +114,33 @@ class Product:
             "Tên tổ chức chịu trách nhiệm sản xuất": self.maker_name.strip(),
             "Địa chỉ tổ chức chịu trách nhiệm sản xuất": self.maker_address.strip(),
         }
+
+
+CATEGORY_SEP = re.compile(r"\s*[>›»]\s*")
+
+
+def split_category(text) -> list[str]:
+    """'Thực phẩm và đồ uống > Đồ uống > Trà' -> ['Thực phẩm và đồ uống', 'Đồ uống', 'Trà']."""
+    t = unicodedata.normalize("NFC", str(text or "")).strip()
+    return [re.sub(r"\s+", " ", x).strip() for x in CATEGORY_SEP.split(t) if x.strip()]
+
+
+def normalize_category(text) -> str:
+    """Chuẩn hóa cách viết ngành hàng: các cấp cách nhau bằng ' > '."""
+    return " > ".join(split_category(text))
+
+
+def category_matches(current, wanted) -> bool:
+    """Ngành hàng đang chọn trên Shopee có đúng ngành hàng mong muốn không.
+
+    So không phân biệt hoa/thường, dấu. wanted chỉ có tên cấp cuối (vd "Trà") thì chỉ so cấp cuối;
+    wanted thiếu các cấp đầu thì so phần cuối (vd "Đồ uống > Trà").
+    """
+    want = [_plain(x) for x in split_category(wanted)]
+    cur = [_plain(x) for x in split_category(current)]
+    if not want or not cur:
+        return False
+    return cur[-len(want):] == want
 
 
 def split_cert_files(text: str) -> list[Path]:
@@ -570,6 +601,8 @@ _OPTIONAL_HEADERS = {
     "maker_address": ("địa chỉ tổ chức chịu trách nhiệm sản xuất", "dia chi to chuc chiu trach nhiem san xuat",
                       "địa chỉ tổ chức sản xuất", "địa chỉ sản xuất", "địa chỉ nhà sản xuất", "dia chi san xuat"),
     "video": ("thư mục video", "thu muc video", "video", "video sản phẩm", "video san pham"),
+    "category": ("ngành hàng", "nganh hang", "ngành hàng shopee", "nganh hang shopee", "danh mục",
+                 "danh muc", "category"),
     "product_line": ("dòng sản phẩm", "dong san pham", "loại sản phẩm", "loai san pham", "nhóm sản phẩm",
                      "nhom san pham", "dòng", "loại"),
 }
@@ -614,7 +647,8 @@ def read_excel(path: Path | str) -> ExcelResult:
     start = 0
     optional_cols = {"price": 7, "stock": 8, "sku": 9, "cover": 10,  # chỉ số 0-based mặc định
                      "brand": 11, "origin": 12, "shelf_life": 13, "maker_name": 14, "maker_address": 15,
-                     "cert_number": 16, "cert_files": 17, "product_line": 18, "video": 19}
+                     "cert_number": 16, "cert_files": 17, "product_line": 18, "video": 19,
+                     "category": 20}
     if _looks_like_header(rows[0]):
         start = 1
         found = {}
@@ -666,6 +700,8 @@ def read_excel(path: Path | str) -> ExcelResult:
             p.cert_files = "; ".join(normalize_folder(x) for x in re.split(r"[;\n\r]+", _text(link)) if x.strip())
         video_cell = get(row, optional_cols.get("video"))
         p.video_folder = normalize_folder(_cell_value(video_cell)) if video_cell is not None else ""
+        cat_cell = get(row, optional_cols.get("category"))
+        p.category = normalize_category(cat_cell.value) if cat_cell is not None else ""
         line_cell = get(row, optional_cols.get("product_line"))
         line_text = _text(line_cell.value) if line_cell is not None else ""
         p.product_line = normalize_product_line(line_text) or guess_product_line(name)
@@ -687,7 +723,7 @@ def write_template(path: Path | str) -> None:
                "Thư mục ảnh sản phẩm (8 ảnh)", "Trọng lượng 1 hộp", "Kích thước hộp (rộng x dài x cao)",
                "Giá", "Kho hàng", "SKU", "Thư mục ảnh đại diện", "Thương hiệu", "Xuất xứ", "Hạn sử dụng",
                "Tên tổ chức chịu trách nhiệm sản xuất", "Địa chỉ tổ chức chịu trách nhiệm sản xuất",
-               "Số chứng từ", "Tài liệu chứng từ", "Dòng sản phẩm", "Thư mục video"]
+               "Số chứng từ", "Tài liệu chứng từ", "Dòng sản phẩm", "Thư mục video", "Ngành hàng"]
     ws.append(headers)
     ws.append([
         "Trà thảo mộc ABC hộp 30 gói x 3g",
@@ -704,10 +740,11 @@ def write_template(path: Path | str) -> None:
         "HD-0012345", r"D:\Chung tu\Tra ABC\hoa_don.pdf; D:\Chung tu\Tra ABC\giay_phep.jpg",
         LINE_TEA,
         r"D:\Video san pham\Tra ABC",
+        "Thực phẩm và đồ uống > Đồ uống > Trà",
     ])
-    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38, 18, 14, 14, 34, 44, 16, 50, 16, 34]
+    widths = [40, 60, 30, 18, 38, 16, 26, 12, 10, 14, 38, 18, 14, 14, 34, 44, 16, 50, 16, 34, 44]
     for i, w in enumerate(widths):
-        ws.column_dimensions[chr(ord("A") + i)].width = w  # tối đa 20 cột (A-T)
+        ws.column_dimensions[chr(ord("A") + i)].width = w  # tối đa 21 cột (A-U)
     # Ô Dòng sản phẩm: danh sách chọn 1 trong 4 giá trị
     from openpyxl.worksheet.datavalidation import DataValidation
 

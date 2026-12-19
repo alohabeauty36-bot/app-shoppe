@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS products (
     cert_files    TEXT NOT NULL DEFAULT '',
     video_folder  TEXT NOT NULL DEFAULT '',
     product_line  TEXT NOT NULL DEFAULT '',
+    category      TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS post_jobs (
@@ -70,7 +71,10 @@ CREATE TABLE IF NOT EXISTS post_jobs (
     status        TEXT NOT NULL,
     message       TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL,
-    updated_at    TEXT NOT NULL
+    updated_at    TEXT NOT NULL,
+    scheduled_at  TEXT NOT NULL DEFAULT '',   -- giờ dự kiến chạy (đăng theo nhịp), '' = chạy ngay
+    started_at    TEXT NOT NULL DEFAULT '',   -- giờ bắt đầu chạy thật ('' = chưa chạy)
+    options       TEXT NOT NULL DEFAULT ''    -- tùy chọn đăng (JSON) để chạy lượt theo lịch sau này
 );
 CREATE INDEX IF NOT EXISTS idx_post_jobs_pp ON post_jobs(product_id, profile_id);
 CREATE TABLE IF NOT EXISTS post_steps (
@@ -97,6 +101,14 @@ CREATE TABLE IF NOT EXISTS shop_posts (
     at            TEXT NOT NULL,
     PRIMARY KEY (product_id, profile_id)
 );
+-- Giờ bắt đầu các lượt đã chạy trên từng shop: tính hạn mức "tối đa N lượt / shop / ngày" của đăng theo nhịp
+-- (giữ lại cả khi xóa lịch sử lượt đăng; lượt thấy shop có sẵn sản phẩm, không đăng, thì bỏ ra)
+CREATE TABLE IF NOT EXISTS job_starts (
+    job_id      INTEGER PRIMARY KEY,
+    profile_id  INTEGER NOT NULL,
+    at          TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_job_starts_profile ON job_starts(profile_id, at);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -116,6 +128,13 @@ DEFAULT_SETTINGS = {
     "post_tabs_per_profile": "3",   # số tab đăng cùng lúc trên một profile
     "auto_check_update": "1",       # tự kiểm tra bản mới khi mở app
     "post_check_existing": "1",     # trước khi đăng: tìm tên trong danh sách sản phẩm của shop
+    # Đăng theo nhịp: tối đa N lượt / shop / ngày, nghỉ ngẫu nhiên giữa 2 lượt, chỉ chạy trong khung giờ
+    "post_pace": "1",
+    "post_pace_per_day": "10",
+    "post_pace_gap_min": "3",
+    "post_pace_gap_max": "8",
+    "post_pace_start": "08:00",
+    "post_pace_end": "22:00",
 }
 
 # Trạng thái lượt đăng
@@ -129,11 +148,13 @@ JOB_EXISTS = "Đã có trên shop"
 JOB_ERROR = "Lỗi"
 JOB_CLOSED = "Đã đóng tab"
 JOB_CANCELLED = "Đã hủy"
+JOB_SCHEDULED = "Chờ đến giờ"   # đăng theo nhịp: chưa tới giờ chạy (vẫn giữ khi tắt / mở lại app)
 SHOP_POSTED = "posted"
 SHOP_EXISTS = "exists"
 SHOP_STATUS_TEXT = {SHOP_POSTED: "Đã đăng", SHOP_EXISTS: "Có sẵn trên shop"}
 LOG_FILE = "nhat_ky_dang.csv"
 JOB_ACTIVE = (JOB_WAITING, JOB_OPENING, JOB_FILLING, JOB_NEED_CATEGORY, JOB_FILLED)
+JOB_UNFINISHED = JOB_ACTIVE + (JOB_SCHEDULED,)   # không xóa khi "Xóa lịch sử đã xong"
 
 # Các bước của một lượt đăng (hiện trên màn hình Theo dõi đăng)
 STEP_DEFS = [
@@ -147,7 +168,7 @@ STEP_DEFS = [
     ("next", "Bấm Tiếp theo (sang bước 2)"),
     ("description", "Điền mô tả"),
     ("video", "Tải video (ngẫu nhiên 1 video)"),
-    ("category", "Ngành hàng (Shopee gợi ý / bạn chọn)"),
+    ("category", "Ngành hàng (app chọn theo sản phẩm / Shopee gợi ý / bạn chọn)"),
     ("brand", "Thương hiệu"),
     ("origin", "Xuất xứ"),
     ("shelf_life", "Hạn sử dụng"),
@@ -222,11 +243,20 @@ class Database:
             ("products", "cert_files", "TEXT NOT NULL DEFAULT ''"),
             ("products", "video_folder", "TEXT NOT NULL DEFAULT ''"),
             ("products", "product_line", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "category", "TEXT NOT NULL DEFAULT ''"),
             ("profiles", "frame_path", "TEXT NOT NULL DEFAULT ''"),
+            ("post_jobs", "scheduled_at", "TEXT NOT NULL DEFAULT ''"),
+            ("post_jobs", "started_at", "TEXT NOT NULL DEFAULT ''"),
+            ("post_jobs", "options", "TEXT NOT NULL DEFAULT ''"),
         ):
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if column not in cols:
                 self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+        # Lượt đăng của bản cũ: coi như bắt đầu chạy lúc tạo (để tính hạn mức mỗi ngày)
+        self.conn.execute("UPDATE post_jobs SET started_at=created_at WHERE started_at='' AND scheduled_at='' "
+                          "AND status<>?", (JOB_SCHEDULED,))
+        self.conn.execute("INSERT OR IGNORE INTO job_starts (job_id, profile_id, at) SELECT id, profile_id, started_at "
+                          "FROM post_jobs WHERE started_at<>'' AND status<>?", (JOB_EXISTS,))
         # Bản cũ chỉ nhớ trong lịch sử lượt đăng: chép các lượt "Đã lưu" sang nhật ký theo shop (1 lần)
         if not self.conn.execute("SELECT 1 FROM settings WHERE key='shop_posts_migrated'").fetchone():
             self.conn.execute(
@@ -362,7 +392,7 @@ class Database:
     _PRODUCT_COLS = ("name", "description", "ingredients", "pack_spec", "image_folder",
                      "weight_text", "size_text", "price", "stock", "sku", "cover_folder",
                      "brand", "origin", "shelf_life", "maker_name", "maker_address", "cert_number", "cert_files", "video_folder",
-                     "product_line")
+                     "product_line", "category")
 
     def _row_to_product(self, row: sqlite3.Row):
         from .products import Product
@@ -408,21 +438,82 @@ class Database:
             self.conn.commit()
 
     # ---------------- lượt đăng ----------------
-    def create_job(self, product_id: int, profile_id: int, product_name: str, profile_name: str) -> int:
+    def create_job(self, product_id: int, profile_id: int, product_name: str, profile_name: str,
+                   scheduled_at: str = "", options: str = "", message: str = "") -> int:
+        """Tạo lượt đăng. Có scheduled_at: lượt "Chờ đến giờ", chưa chạy."""
         t = now_text()
+        status = JOB_SCHEDULED if scheduled_at else JOB_WAITING
         with self._lock:
             cur = self.conn.execute(
                 "INSERT INTO post_jobs (product_id, profile_id, product_name, profile_name, status, "
-                "message, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '', ?, ?)",
-                (product_id, profile_id, product_name, profile_name, JOB_WAITING, t, t),
+                "message, created_at, updated_at, scheduled_at, started_at, options) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (product_id, profile_id, product_name, profile_name, status, message, t, t, scheduled_at,
+                 "" if scheduled_at else t, options),
             )
+            if not scheduled_at:
+                self.conn.execute("INSERT OR REPLACE INTO job_starts (job_id, profile_id, at) VALUES (?, ?, ?)",
+                                  (cur.lastrowid, profile_id, t))
             self.conn.commit()
             return cur.lastrowid
+
+    # ---------------- đăng theo nhịp ----------------
+    def due_scheduled_jobs(self, now: str) -> list[sqlite3.Row]:
+        """Lượt "Chờ đến giờ" đã tới giờ chạy, sớm nhất trước."""
+        with self._lock:
+            return self.conn.execute(
+                "SELECT * FROM post_jobs WHERE status=? AND scheduled_at<=? ORDER BY scheduled_at, id",
+                (JOB_SCHEDULED, now)).fetchall()
+
+    def scheduled_jobs(self, profile_id: int | None = None) -> list[sqlite3.Row]:
+        sql = "SELECT * FROM post_jobs WHERE status=?"
+        args: tuple = (JOB_SCHEDULED,)
+        if profile_id is not None:
+            sql += " AND profile_id=?"
+            args += (profile_id,)
+        with self._lock:
+            return self.conn.execute(sql + " ORDER BY scheduled_at, id", args).fetchall()
+
+    def scheduled_pairs(self) -> set[tuple[int, int]]:
+        """(sản phẩm, profile) đang có lượt "Chờ đến giờ"."""
+        return {(r["product_id"], r["profile_id"]) for r in self.scheduled_jobs()}
+
+    def reschedule_job(self, job_id: int, scheduled_at: str, message: str) -> None:
+        with self._lock:
+            self.conn.execute("UPDATE post_jobs SET scheduled_at=?, message=?, updated_at=? WHERE id=? AND status=?",
+                              (scheduled_at, message, now_text(), job_id, JOB_SCHEDULED))
+            self.conn.commit()
+
+    def set_job_schedule(self, job_id: int, scheduled_at: str, options: str, message: str) -> None:
+        with self._lock:
+            self.conn.execute("UPDATE post_jobs SET scheduled_at=?, options=?, message=?, updated_at=? "
+                              "WHERE id=? AND status=?", (scheduled_at, options, message, now_text(), job_id,
+                                                          JOB_SCHEDULED))
+            self.conn.commit()
+
+    def mark_started(self, job_id: int, message: str = "") -> None:
+        """Lượt theo lịch bắt đầu chạy."""
+        t = now_text()
+        with self._lock:
+            self.conn.execute("UPDATE post_jobs SET status=?, message=?, started_at=?, updated_at=? WHERE id=?",
+                              (JOB_WAITING, message, t, t, job_id))
+            self.conn.execute("INSERT OR REPLACE INTO job_starts (job_id, profile_id, at) "
+                              "SELECT id, profile_id, ? FROM post_jobs WHERE id=?", (t, job_id))
+            self.conn.commit()
+
+    def started_times(self, profile_id: int, since: str = "") -> list[str]:
+        """Giờ bắt đầu các lượt đã chạy trên shop (không tính lượt thấy shop có sẵn, không đăng)."""
+        with self._lock:
+            rows = self.conn.execute("SELECT at FROM job_starts WHERE profile_id=? AND at>=? ORDER BY at",
+                                     (profile_id, since)).fetchall()
+        return [r[0] for r in rows]
 
     def update_job(self, job_id: int, status: str, message: str = "") -> None:
         with self._lock:
             self.conn.execute("UPDATE post_jobs SET status=?, message=?, updated_at=? WHERE id=?",
                               (status, message, now_text(), job_id))
+            if status == JOB_EXISTS:   # shop có sẵn, không đăng: không tính vào hạn mức mỗi ngày
+                self.conn.execute("DELETE FROM job_starts WHERE job_id=?", (job_id,))
             self.conn.commit()
         if status in (JOB_SAVED, JOB_EXISTS):
             row = self.get_job(job_id)
@@ -552,16 +643,24 @@ class Database:
             self.conn.commit()
 
     def clear_finished_jobs(self) -> list[str]:
-        """Xóa lượt đã xong. Trả về đường dẫn ảnh chụp của các lượt đó để xóa file."""
-        marks = ", ".join("?" * len(JOB_ACTIVE))
+        """Xóa lượt đã xong (giữ lượt đang chạy / chờ đến giờ). Trả về ảnh chụp của các lượt đó để xóa file.
+
+        Giờ bắt đầu các lượt (bảng job_starts, để tính hạn mức mỗi ngày) vẫn giữ, chỉ bỏ phần cũ hơn 30 ngày.
+        """
+        from datetime import timedelta
+
+        old = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
+        keep = JOB_UNFINISHED
+        marks = ", ".join("?" * len(keep))
         with self._lock:
             shots = [r[0] for r in self.conn.execute(
                 f"SELECT screenshot FROM post_steps WHERE screenshot<>'' AND job_id IN "
-                f"(SELECT id FROM post_jobs WHERE status NOT IN ({marks}))", JOB_ACTIVE).fetchall()]
+                f"(SELECT id FROM post_jobs WHERE status NOT IN ({marks}))", keep).fetchall()]
             self.conn.execute(
                 f"DELETE FROM post_steps WHERE job_id IN (SELECT id FROM post_jobs WHERE status NOT IN ({marks}))",
-                JOB_ACTIVE)
-            self.conn.execute(f"DELETE FROM post_jobs WHERE status NOT IN ({marks})", JOB_ACTIVE)
+                keep)
+            self.conn.execute(f"DELETE FROM post_jobs WHERE status NOT IN ({marks})", keep)
+            self.conn.execute("DELETE FROM job_starts WHERE at<?", (old,))
             self.conn.commit()
         return shots
 

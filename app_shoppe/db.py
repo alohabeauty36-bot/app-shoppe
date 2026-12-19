@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS post_jobs (
     updated_at    TEXT NOT NULL,
     scheduled_at  TEXT NOT NULL DEFAULT '',   -- giờ dự kiến chạy (đăng theo nhịp), '' = chạy ngay
     started_at    TEXT NOT NULL DEFAULT '',   -- giờ bắt đầu chạy thật ('' = chưa chạy)
-    options       TEXT NOT NULL DEFAULT ''    -- tùy chọn đăng (JSON) để chạy lượt theo lịch sau này
+    options       TEXT NOT NULL DEFAULT '',   -- tùy chọn đăng (JSON) để chạy lượt theo lịch sau này
+    batch         TEXT NOT NULL DEFAULT ''    -- mã đợt đăng (mỗi lần bấm Bắt đầu đăng): báo Telegram khi cả đợt xong
 );
 CREATE INDEX IF NOT EXISTS idx_post_jobs_pp ON post_jobs(product_id, profile_id);
 CREATE TABLE IF NOT EXISTS post_steps (
@@ -154,6 +155,17 @@ DEFAULT_SETTINGS = {
     "post_var_shuffle": "1",
     "post_var_price_pct": "0",
     "post_var_price_round": "1000",
+    # Báo qua Telegram (Cài đặt → Telegram); token, proxy được mã hóa trước khi lưu
+    "tg_enabled": "0",
+    "tg_token": "",
+    "tg_chat_id": "",
+    "tg_proxy": "",
+    "tg_on_batch": "1",
+    "tg_on_problem": "1",
+    "tg_on_health": "1",
+    "tg_daily": "0",
+    "tg_daily_time": "21:00",
+    "tg_daily_last": "",
 }
 
 # Trạng thái lượt đăng
@@ -267,6 +279,7 @@ class Database:
             ("post_jobs", "scheduled_at", "TEXT NOT NULL DEFAULT ''"),
             ("post_jobs", "started_at", "TEXT NOT NULL DEFAULT ''"),
             ("post_jobs", "options", "TEXT NOT NULL DEFAULT ''"),
+            ("post_jobs", "batch", "TEXT NOT NULL DEFAULT ''"),
         ):
             cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({table})")}
             if column not in cols:
@@ -458,17 +471,17 @@ class Database:
 
     # ---------------- lượt đăng ----------------
     def create_job(self, product_id: int, profile_id: int, product_name: str, profile_name: str,
-                   scheduled_at: str = "", options: str = "", message: str = "") -> int:
+                   scheduled_at: str = "", options: str = "", message: str = "", batch: str = "") -> int:
         """Tạo lượt đăng. Có scheduled_at: lượt "Chờ đến giờ", chưa chạy."""
         t = now_text()
         status = JOB_SCHEDULED if scheduled_at else JOB_WAITING
         with self._lock:
             cur = self.conn.execute(
                 "INSERT INTO post_jobs (product_id, profile_id, product_name, profile_name, status, "
-                "message, created_at, updated_at, scheduled_at, started_at, options) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "message, created_at, updated_at, scheduled_at, started_at, options, batch) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (product_id, profile_id, product_name, profile_name, status, message, t, t, scheduled_at,
-                 "" if scheduled_at else t, options),
+                 "" if scheduled_at else t, options, batch),
             )
             if not scheduled_at:
                 self.conn.execute("INSERT OR REPLACE INTO job_starts (job_id, profile_id, at) VALUES (?, ?, ?)",
@@ -502,6 +515,18 @@ class Database:
             self.conn.execute("UPDATE post_jobs SET scheduled_at=?, message=?, updated_at=? WHERE id=? AND status=?",
                               (scheduled_at, message, now_text(), job_id, JOB_SCHEDULED))
             self.conn.commit()
+
+    def batch_jobs(self, batch: str) -> list[sqlite3.Row]:
+        with self._lock:
+            return self.conn.execute("SELECT * FROM post_jobs WHERE batch=? ORDER BY id", (batch,)).fetchall()
+
+    def day_counts(self, day: str) -> dict[int, tuple[int, int]]:
+        """Theo shop: (số lượt đã lưu, số lượt lỗi) cập nhật trong ngày ``day`` (YYYY-MM-DD)."""
+        with self._lock:
+            rows = self.conn.execute(
+                "SELECT profile_id, SUM(status=?), SUM(status=?) FROM post_jobs WHERE substr(updated_at,1,10)=? "
+                "GROUP BY profile_id", (JOB_SAVED, JOB_ERROR, day)).fetchall()
+        return {r[0]: (r[1] or 0, r[2] or 0) for r in rows}
 
     # ---------------- sức khỏe shop ----------------
     def save_health(self, profile_id: int, scan) -> None:

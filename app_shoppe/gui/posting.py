@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import uuid
 from concurrent.futures import Future
 from dataclasses import asdict, dataclass, fields
 from datetime import date, datetime, timedelta
@@ -147,6 +148,7 @@ class PostingController(QObject):
         main.signals.open_aborted.connect(self._on_profile_aborted)
         self.rng = random.Random()
         self.last_plan: list[datetime] = []   # giờ dự kiến của các lượt vừa xếp lịch (để báo cho người dùng)
+        self.last_batch = ""                  # mã đợt đăng gần nhất
         # Đăng theo nhịp: mỗi 30 giây xem lượt "Chờ đến giờ" nào tới giờ chạy
         self.timer = QTimer(self)
         self.timer.setInterval(30_000)
@@ -155,8 +157,9 @@ class PostingController(QObject):
         QTimer.singleShot(3000, self.tick)
 
     # ------------------------------------------------------------------ bắt đầu
-    def start(self, req: PostRequest) -> tuple[int, int]:
+    def start(self, req: PostRequest, batch: str = "") -> tuple[int, int]:
         """Tạo các lượt đăng. Trả về (số lượt tạo, số lượt bỏ qua vì đã đăng / đã có trong lịch chờ)."""
+        self.last_batch = batch or uuid.uuid4().hex[:12]
         if req.pace is not None:
             return self._schedule(req)
         cfg = load_config()
@@ -174,7 +177,7 @@ class PostingController(QObject):
                     continue
                 job_id = self.db.create_job(product.id, pid,
                                             variants.name_for(product.name, product.id, pid, req.variation),
-                                            profile.name)
+                                            profile.name, batch=self.last_batch)
                 self.db.init_steps(job_id)
                 created += 1
                 if self._launch(job_id, product, pid, req.default_price, req.default_stock, req.options, cfg,
@@ -253,6 +256,7 @@ class PostingController(QObject):
                 job_id = self.db.create_job(product.id, pid,
                                             variants.name_for(product.name, product.id, pid, req.variation),
                                             profile.name, scheduled_at=pacing.fmt_time(at), options=info,
+                                            batch=self.last_batch,
                                             message=f"Dự kiến chạy lúc {pacing.when_text(at, now)}")
                 self.db.init_steps(job_id)
                 created += 1
@@ -465,6 +469,7 @@ class PostingController(QObject):
         )
         price = parse_int(self.db.get_setting("post_default_price"))
         stock = parse_int(self.db.get_setting("post_default_stock"))
+        batch = uuid.uuid4().hex[:12]   # các lượt đăng lại chung một đợt
         for job_id in job_ids:
             row = self.db.get_job(job_id)
             if row is None:
@@ -483,7 +488,8 @@ class PostingController(QObject):
                 skipped.append(f"#{job_id}: shop đã bị xóa")
                 continue
             n, _ = self.start(PostRequest([product], [row["profile_id"]], price, stock, opts,
-                                          skip_already_saved=False, variation=variation_from_settings(self.db)))
+                                          skip_already_saved=False, variation=variation_from_settings(self.db)),
+                              batch=batch)
             created += n
         return created, skipped
 

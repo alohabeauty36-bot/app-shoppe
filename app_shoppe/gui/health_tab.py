@@ -55,6 +55,8 @@ class HealthChecker(QObject):
         self.db = main.db
         self.parallel = parallel
         self.queue: list[int] = []
+        self.run_ids: list[int] = []      # các shop của đợt kiểm tra đang chạy
+        self.last_run: list[int] = []     # các shop của đợt kiểm tra vừa xong (để báo Telegram)
         self.running: set[int] = set()
         self.waiting_open: set[int] = set()
         self.opened_by_us: set[int] = set()
@@ -70,6 +72,7 @@ class HealthChecker(QObject):
     def start(self, ids: list[int]) -> int:
         new = [i for i in ids if i in self.main.profiles and not self.busy(i)]
         self.queue.extend(new)
+        self.run_ids.extend(new)
         for pid in new:
             self.changed.emit(pid)
         self._pump()
@@ -81,7 +84,11 @@ class HealthChecker(QObject):
         for pid in dropped:
             self.changed.emit(pid)
         if not self.running and not self.waiting_open:
-            self.finished.emit()
+            self._finish()
+
+    def _finish(self) -> None:
+        self.last_run, self.run_ids = self.run_ids, []
+        self.finished.emit()
 
     def _pump(self) -> None:
         while self.queue and len(self.running) + len(self.waiting_open) < self.parallel:
@@ -103,7 +110,7 @@ class HealthChecker(QObject):
                        else "Không mở được trình duyệt (proxy lỗi?)")
                 self._save_fail(pid, why)
         if not self.queue and not self.running and not self.waiting_open:
-            self.finished.emit()
+            self._finish()
 
     def _on_opened(self, pid: int, _channel: str) -> None:
         if pid in self.waiting_open:

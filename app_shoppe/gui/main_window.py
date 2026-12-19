@@ -225,6 +225,10 @@ class MainWindow(QMainWindow):
         self.health_tab = HealthTab(self)
         self.tabs.addTab(self.health_tab, HealthTab.TAB_TITLE, "heart",
                          "Proxy, đăng nhập, sản phẩm vi phạm, Sao Quả Tạ của từng shop")
+        from .notifier import Notifier
+
+        self.notifier = Notifier(self)
+        self.health_tab.checker.finished.connect(lambda: self.notifier.on_health(self.health_tab.checker.last_run))
         self.btn_update = self.tabs.add_system_button("Cập nhật", "update", self.open_update)
         self.btn_update.setToolTip("Kiểm tra và cài bản mới")
         self.tabs.add_system_button("Cài đặt", "settings", self.open_settings)
@@ -880,6 +884,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Đang đóng trình duyệt...")
         self.setCursor(Qt.CursorShape.WaitCursor)
         self.posting.shutdown()
+        self.notifier.shutdown()
         self.browser.shutdown()
         self.executor.shutdown(wait=False, cancel_futures=True)
         event.accept()

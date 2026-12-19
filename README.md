@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.15.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.16.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -120,6 +120,28 @@ Chọn sản phẩm → **Đăng lên shop...** → tích các shop → **Bắt 
 6. **Chứng từ sản phẩm** (nếu ngành hàng có mục này): app bấm "Thêm Chứng từ", trong popup "Chỉnh sửa Chứng từ Sản phẩm" điền **Số chứng từ**, tải **Tài liệu Giấy phép** (tối đa 3 tệp .jpg/.png/.pdf) và **chờ thanh loading màu xanh dưới từng tệp biến mất** (bộ đếm "Tải tệp lên (n/3)" tăng ngay khi chọn tệp nên không dùng để biết đã tải xong), chọn **Có hiệu lực vĩnh viễn**, rồi chỉ bấm **Xác nhận** khi cả 3 đã xong. Nhập số chứng từ và chọn tệp ở mục "Chứng từ sản phẩm" trong cửa sổ Thêm/Sửa sản phẩm, hoặc cột 17-18 của Excel ("Số chứng từ", "Tài liệu chứng từ": các tệp cách nhau bằng dấu ; hoặc 1 thư mục). Thiếu số hoặc tệp thì app không mở popup; popup chưa đủ thì app không bấm Xác nhận mà để nguyên cho bạn làm tiếp, kèm cảnh báo.
 7. App liệt kê các **thuộc tính bắt buộc** còn trống (Thương hiệu, Xuất xứ, Hạn sử dụng...). Bạn điền rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app chỉ tự bấm khi mọi bước đều xong và không còn thuộc tính bắt buộc trống.
 8. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp. (Nếu bạn bấm **Hủy** trên Shopee, trang cũng rời form: hãy kiểm tra lại trong danh sách sản phẩm.)
+
+### Báo qua Telegram (từ 0.16.0)
+
+App gửi tin nhắn Telegram để bạn biết tình hình khi không ngồi máy. Cài trong **Cài đặt → thẻ Telegram**:
+
+1. Trên Telegram, nhắn cho **@BotFather**, gõ `/newbot`, đặt tên cho bot. BotFather gửi lại một dãy **token** (dạng `123456789:AAH...`): chép vào ô **Bot token** (bấm "Hiện" để xem lại).
+2. Mở bot vừa tạo, bấm **Start**. Muốn báo vào nhóm: thêm bot vào nhóm rồi nhắn 1 tin bất kỳ trong nhóm.
+3. Bấm **Lấy Chat ID** (bot nhận tin từ nhiều nơi thì app hỏi chọn), rồi **Gửi thử**. Thấy tin "Kết nối Telegram thành công" là xong, tích **Bật báo qua Telegram** và bấm **Lưu**.
+
+Báo khi (tích chọn):
+
+| Sự kiện | Nội dung |
+|---|---|
+| Đợt đăng xong | Mọi lượt của một lần bấm Bắt đầu đăng (kể cả đăng theo nhịp kéo dài nhiều ngày) đã xong: số lượt đã lưu, có sẵn, lỗi, danh sách lượt lỗi. Cả đợt bị hủy thì không báo |
+| Lượt lỗi / chờ chọn ngành hàng / cần kiểm tra | Gộp lại, **mỗi phút tối đa 1 tin**. Lượt "Đã điền - chờ bấm Lưu" chỉ báo khi có bước cần kiểm tra |
+| Kiểm tra sức khỏe shop | Sau khi bấm Kiểm tra trên Shopee, nếu có shop Có vấn đề / Cần xem (kèm lý do) |
+| Tóm tắt mỗi ngày lúc ... | Mỗi ngày 1 tin: số sản phẩm đã lưu / lỗi theo shop, số lượt chờ đến giờ, shop có vấn đề. Mặc định tắt |
+
+- Mỗi tin có tên máy tính, tiện khi chạy app trên nhiều máy.
+- **Bot token được mã hóa** trước khi lưu (như mật khẩu proxy): chép thư mục `data` sang máy khác thì phải nhập lại token.
+- Mạng chặn Telegram: điền **Proxy gửi tin** (HTTP hoặc SOCKS5, cách viết như proxy của shop). Gửi lỗi thì app báo một lần ở thanh trạng thái, lỗi gần nhất hiện trong thẻ Telegram.
+- App phải đang mở thì mới gửi được tin.
 
 ### Sức khỏe shop (từ 0.15.0)
 
@@ -329,6 +351,7 @@ app_shoppe/
   pacing.py         đăng theo nhịp: xếp lịch theo hạn mức / ngày, nghỉ ngẫu nhiên, khung giờ
   variants.py       nội dung khác nhau cho từng shop: mẫu {a|b}, đảo dòng gạch đầu dòng, giá chênh
   health.py         sức khỏe shop: đọc thẻ sản phẩm / Sao Quả Tạ trên Shopee, đánh giá từng shop
+  notify.py         báo qua Telegram: gửi tin, lấy Chat ID, mẫu tin nhắn
   shopee_poster.py  điền form Thêm sản phẩm trên Kênh Người Bán, chụp cấu trúc trang
   shop_check.py     trước khi đăng: tìm tên trong trang Sản phẩm của tôi của shop
   backup.py         sao lưu zip
@@ -343,6 +366,7 @@ app_shoppe/
   gui/product_editor.py  cửa sổ Thêm/Sửa sản phẩm chia 5 mục, kiểm tra trực tiếp khi gõ
   gui/shop_status.py     cửa sổ Theo shop: sản phẩm đã/chưa đăng trên từng shop, xuất Excel
   gui/health_tab.py      trang Sức khỏe shop, kiểm tra hàng loạt trên Shopee
+  gui/notifier.py        gửi tin Telegram theo sự kiện (đợt đăng xong, lỗi, sức khỏe, tóm tắt ngày)
 chrome-extension/   extension Chrome ghi thao tác (Manifest V3)
 tests/              pytest
 ```

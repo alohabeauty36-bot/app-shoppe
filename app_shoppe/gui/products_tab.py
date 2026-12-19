@@ -381,7 +381,8 @@ class ProductsTab(QWidget):
         if not dlg.exec():
             return
         req = PostRequest(items, dlg.selected_profile_ids, dlg.price_value, dlg.stock_value,
-                          dlg.options, dlg.skip_saved.isChecked(), pace=dlg.pace, allow_no_proxy=dlg.allow_no_proxy)
+                          dlg.options, dlg.skip_saved.isChecked(), pace=dlg.pace, allow_no_proxy=dlg.allow_no_proxy,
+                          variation=dlg.variation_value)
         created, skipped = self.main.posting.start(req)
         if req.pace is not None:
             from datetime import datetime

@@ -8,6 +8,8 @@ không bị đỏ cả trang ngay khi mở.
 
 from __future__ import annotations
 
+import html
+import random
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -35,6 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import variants
 from ..products import (
     ATTR_MAX,
     CERT_EXTS,
@@ -186,6 +189,49 @@ class _Hint(QLabel):
         prefix = {"error": "✖ ", "warn": "⚠ ", "ok": "✓ "}.get(kind, "")
         self.setText(prefix + text)
         theme.set_kind(self, "kind", kind)
+
+
+class _SpinPreview(QLabel):
+    """Dòng báo mẫu {a|b}: số cách viết, độ dài, một ví dụ (bấm "Ví dụ khác" để xem cách viết khác)."""
+
+    TIP_NAME = ("Mẹo: viết <b>{Trà|Trà thảo mộc}</b> để mỗi shop đăng một cách viết khác "
+                "(Shopee dễ coi tên y hệt ở nhiều shop là đăng trùng).")
+    TIP_DESC = "Mẹo: dùng <b>{a|b}</b> trong mô tả, thành phần, quy cách để mỗi shop một cách viết."
+
+    def __init__(self, kind: str):
+        super().__init__()
+        self.kind = kind
+        self.setObjectName("FieldHint")
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.TextFormat.RichText)
+        self.linkActivated.connect(self._reroll)
+        self._text = ""
+        self._seed = 0
+
+    def update_from(self, text: str) -> None:
+        self._text = text
+        self._render()
+
+    def _reroll(self, _link: str = "") -> None:
+        self._seed += 1
+        if self.kind == "desc":
+            sample = variants.render(self._text, random.Random(self._seed))
+            QMessageBox.information(self.window(), "Ví dụ mô tả một shop sẽ đăng", sample[:3000])
+            return
+        self._render()
+
+    def _render(self) -> None:
+        si = variants.info(self._text)
+        if si.error or si.count <= 1:
+            self.setText(self.TIP_NAME if self.kind == "name" else self.TIP_DESC)
+            return
+        count = f"{si.count:,}".replace(",", ".") if si.count < 10 ** 9 else "rất nhiều"
+        head = f"🔀 {count} cách viết, dài {si.min_len}–{si.max_len} ký tự."
+        if self.kind == "name":
+            sample = html.escape(variants.render(self._text, random.Random(self._seed)))
+            self.setText(f"{head} Ví dụ: <i>{sample}</i> · <a href='more'>Ví dụ khác</a>")
+        else:
+            self.setText(f"{head} <a href='more'>Xem ví dụ</a>")
 
 
 class _ThumbStrip(QWidget):
@@ -495,10 +541,12 @@ class ProductDialog(QDialog):
         self.name = self._edit("name", "vd Trà thảo mộc ABC hộp 30 gói x 3g")
         self.name_hint = _Hint()
         self.name_count = _Hint()
+        self.name_spin = _SpinPreview("name")
         self.desc = self._text("description", min_height=170)
         self.desc.setPlaceholderText("Công dụng, cách dùng, bảo quản...")
         self.desc_hint = _Hint()
         self.desc_count = _Hint()
+        self.desc_spin = _SpinPreview("desc")
         self.ingredients = self._text("description", height=70)
         self.ingredients.setPlaceholderText("vd Hoa cúc, cỏ ngọt, cam thảo")
         self.pack = self._edit("description", "vd 30 gói x 3 gam")
@@ -523,9 +571,11 @@ class ProductDialog(QDialog):
         self.name.textChanged.connect(self._follow_name)
 
         form = _form()
-        form.addRow(_label("Tên sản phẩm", True), _stack(self.name, _hint_row(self.name_hint, self.name_count)))
+        form.addRow(_label("Tên sản phẩm", True), _stack(self.name, _hint_row(self.name_hint, self.name_count),
+                                                         self.name_spin))
         form.addRow(_label("Dòng sản phẩm", True), _stack(line_row, self.line_hint))
-        form.addRow(_label("Mô tả", True), _stack(self.desc, _hint_row(self.desc_hint, self.desc_count)))
+        form.addRow(_label("Mô tả", True), _stack(self.desc, _hint_row(self.desc_hint, self.desc_count),
+                                                  self.desc_spin))
         form.addRow(_label("Thành phần"), _stack(self.ingredients, _Hint("Thêm vào cuối mô tả: \"Thành phần: ...\"")))
         form.addRow(_label("Quy cách hộp"), _stack(self.pack, _Hint("Thêm vào cuối mô tả: \"Quy cách: ...\"")))
         w = QWidget()
@@ -916,14 +966,21 @@ class ProductDialog(QDialog):
 
         p = self._collect()
         # Thông tin cơ bản
-        n = len(p.name)
+        ni = variants.info(p.name)
+        lo, n = ni.min_len, ni.max_len
         apply("name", self.name_hint, "Tên hợp lệ", f"Nên gồm tên + công dụng + quy cách, {NAME_MIN}–{NAME_MAX} ký tự.",
-              NAME_MIN <= n <= NAME_MAX)
-        self.name_count.show_text(f"{n}/{NAME_MAX}", "error" if n > NAME_MAX else "")
-        full = len(compose_description(p.description, p.ingredients, p.pack_spec))
+              NAME_MIN <= lo and n <= NAME_MAX and not ni.error)
+        self.name_count.show_text((f"{lo}–{n}" if lo != n else f"{n}") + f"/{NAME_MAX}",
+                                  "error" if n > NAME_MAX else "")
+        self.name_spin.update_from(p.name)
+        composed = compose_description(p.description, p.ingredients, p.pack_spec)
+        di = variants.info(composed)
+        full = di.max_len
         apply("description", self.desc_hint, "Mô tả hợp lệ (đã gồm Thành phần, Quy cách)",
-              "Mô tả đăng lên Shopee = Mô tả + Thành phần + Quy cách.", bool(p.description) and full <= DESC_MAX)
+              "Mô tả đăng lên Shopee = Mô tả + Thành phần + Quy cách.",
+              bool(p.description) and full <= DESC_MAX and not di.error)
         self.desc_count.show_text(f"{_money(full)}/{_money(DESC_MAX)}", "error" if full > DESC_MAX else "")
+        self.desc_spin.update_from(composed)
 
         # Hình ảnh
         for field, hint, folder, what, strip, open_btn in (

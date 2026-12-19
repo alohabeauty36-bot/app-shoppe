@@ -516,19 +516,32 @@ def validate_certificate(product: Product) -> list[Issue]:
 def validate(product: Product, default_price: int | None = None,
              default_stock: int | None = None) -> list[Issue]:
     issues: list[Issue] = []
+    from . import variants
+
     name = product.name.strip()
+    ni = variants.info(name)
+    many = ni.count > 1
     if not name:
         issues.append(Issue("error", "Thiếu tên sản phẩm", field="name"))
-    elif len(name) > NAME_MAX:
-        issues.append(Issue("error", f"Tên dài {len(name)} ký tự (thường tối đa {NAME_MAX})", field="name"))
-    elif len(name) < NAME_MIN:
-        issues.append(Issue("warn", f"Tên ngắn ({len(name)} ký tự)", field="name"))
+    elif ni.error:
+        issues.append(Issue("error", f"Tên: {ni.error}", field="name"))
+    elif ni.max_len > NAME_MAX:
+        issues.append(Issue("error", (f"Cách viết dài nhất của tên dài {ni.max_len} ký tự" if many
+                                      else f"Tên dài {ni.max_len} ký tự") + f" (thường tối đa {NAME_MAX})",
+                            field="name"))
+    elif ni.min_len < NAME_MIN:
+        issues.append(Issue("warn", (f"Cách viết ngắn nhất của tên chỉ {ni.min_len} ký tự" if many
+                                     else f"Tên ngắn ({ni.min_len} ký tự)"), field="name"))
 
     desc = product.full_description()
+    di = variants.info(desc)
     if not product.description.strip():
         issues.append(Issue("error", "Thiếu mô tả sản phẩm", field="description"))
-    elif len(desc) > DESC_MAX:
-        issues.append(Issue("error", f"Mô tả (gồm thành phần, quy cách) dài {len(desc)} ký tự, tối đa {DESC_MAX}",
+    elif di.error:
+        issues.append(Issue("error", f"Mô tả / thành phần / quy cách: {di.error}", field="description"))
+    elif di.max_len > DESC_MAX:
+        issues.append(Issue("error", ("Cách viết dài nhất của mô tả" if di.count > 1 else "Mô tả")
+                            + f" (gồm thành phần, quy cách) dài {di.max_len} ký tự, tối đa {DESC_MAX}",
                             field="description"))
 
     covers: list[Path] = []

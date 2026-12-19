@@ -214,3 +214,36 @@ def test_category_field(app, tmp_path):
     assert dlg.result_product.category == "Thực phẩm và đồ uống > Đồ uống > Cà phê"
     dlg = ProductDialog(None)
     assert "Để trống" in dlg.category_hint.text()
+
+
+def test_spin_preview_in_editor(app, tmp_path):
+    p = _good(tmp_path)
+    p.name = "{Trà|Trà thảo mộc} Mộc Tâm {hộp 30 gói|30 túi lọc}"
+    dlg = ProductDialog(None, p)
+    assert "4 cách viết" in dlg.name_spin.text() and "Ví dụ" in dlg.name_spin.text()
+    assert dlg.name_count.text() == "22–31/120"
+    before = dlg.name_spin.text()
+    texts = {before}
+    for _ in range(10):
+        dlg.name_spin._reroll()
+        texts.add(dlg.name_spin.text())
+    assert len(texts) > 1
+    dlg.name.setText("Trà Mộc Tâm hộp 30 gói")
+    dlg._revalidate()
+    assert "Mẹo" in dlg.name_spin.text()
+    dlg.name.setText("Trà {Mộc Tâm hộp 30 gói")
+    dlg._dirty.add("name")
+    dlg._revalidate()
+    assert "Thiếu dấu }" in dlg.name_hint.text()
+
+
+def test_content_preview_dialog(app):
+    from app_shoppe import variants
+    from app_shoppe.gui.product_dialogs import ContentPreviewDialog
+    products = [Product(id=1, name="{Trà|Chè} Mộc Tâm hộp 30 gói", description="Ngon", price=100000)]
+    dlg = ContentPreviewDialog(None, products, [(1, "Shop A"), (2, "Shop B"), (3, "Shop C")],
+                               variants.Variation(price_pct=5))
+    assert dlg.table.rowCount() == 3
+    assert all(dlg.table.item(r, 1).text() in ("Trà Mộc Tâm hộp 30 gói", "Chè Mộc Tâm hộp 30 gói")
+               for r in range(3))
+    assert dlg.desc.toPlainText() == "Ngon"

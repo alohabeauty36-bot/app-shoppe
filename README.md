@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.13.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.14.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -121,6 +121,19 @@ Chọn sản phẩm → **Đăng lên shop...** → tích các shop → **Bắt 
 7. App liệt kê các **thuộc tính bắt buộc** còn trống (Thương hiệu, Xuất xứ, Hạn sử dụng...). Bạn điền rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app chỉ tự bấm khi mọi bước đều xong và không còn thuộc tính bắt buộc trống.
 8. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp. (Nếu bạn bấm **Hủy** trên Shopee, trang cũng rời form: hãy kiểm tra lại trong danh sách sản phẩm.)
 
+### Nội dung khác nhau cho từng shop (từ 0.14.0)
+
+Đăng cùng một tên, mô tả y hệt lên nhiều shop dễ bị Shopee coi là đăng trùng. Từ 0.14.0:
+
+- **Mẫu `{a|b}`** trong Tên, Mô tả, Thành phần, Quy cách (cửa sổ Sửa sản phẩm hoặc file Excel). Mỗi shop app chọn một cách viết. Ví dụ tên `{Trà|Trà thảo mộc} Mộc Tâm {hộp 30 gói|30 túi lọc}` cho 4 cách viết: "Trà Mộc Tâm hộp 30 gói", "Trà thảo mộc Mộc Tâm 30 túi lọc"... Lồng nhau được: `{hộp 30 gói|{30|ba mươi} túi lọc}`. Ngoặc nhọn không có dấu `|` thì giữ nguyên chữ.
+  - Cùng sản phẩm, cùng shop thì **luôn ra cùng một cách viết** (đăng lại, kiểm tra trùng tên trên shop vẫn đúng). Shop khác ra cách viết khác.
+  - Cửa sổ Sửa sản phẩm báo ngay dưới ô: "🔀 8 cách viết, dài 30–43 ký tự. Ví dụ: ... · Ví dụ khác". Độ dài kiểm tra theo **mọi** cách viết: cách viết dài nhất quá 120 ký tự (tên) / 3.000 ký tự (mô tả) thì báo lỗi; thiếu dấu `}` cũng báo lỗi.
+  - Theo dõi đăng và Theo shop ghi đúng tên đã đăng lên từng shop.
+- **Đảo thứ tự dòng gạch đầu dòng** trong mô tả: cụm từ 3 dòng liền nhau trở lên bắt đầu bằng `-`, `+`, `•`, `✓`, `✔`, `🌿`... Danh sách đánh số `1. 2. 3.` giữ nguyên thứ tự.
+- **Giá chênh ngẫu nhiên** ±x% (mặc định tắt), làm tròn tới 100đ / 500đ / 1.000đ / 5.000đ. Cũng cố định theo sản phẩm + shop.
+- Chỉnh trong cửa sổ Đăng, thẻ **Nội dung theo shop**; nút **Xem trước nội dung từng shop...** hiện bảng shop - tên - giá và mô tả của từng shop, báo số lượt còn trùng tên. Tắt "Dùng mẫu {a|b}" thì mọi shop dùng cách viết đầu tiên.
+- Ảnh vẫn chọn ngẫu nhiên riêng cho từng shop như trước.
+
 ### Tự chọn Ngành hàng (từ 0.13.0)
 
 Mỗi sản phẩm lưu một **Ngành hàng** (vd `Thực phẩm và đồ uống > Đồ uống > Trà`). Nhập ở cửa sổ Sửa sản phẩm → mục **Thông tin chi tiết**, hoặc cột 21 "Ngành hàng" trong Excel. Nhưng thường **không cần nhập**:
@@ -135,7 +148,7 @@ Mỗi sản phẩm lưu một **Ngành hàng** (vd `Thực phẩm và đồ uố
 
 ### Đăng theo nhịp (từ 0.13.0)
 
-Trong cửa sổ **Đăng sản phẩm lên shop**, khung **Đăng theo nhịp** (mặc định bật):
+Trong cửa sổ **Đăng sản phẩm lên shop**, thẻ **Đăng theo nhịp** (mặc định bật):
 
 | Ô | Ý nghĩa | Mặc định |
 |---|---|---|
@@ -143,7 +156,7 @@ Trong cửa sổ **Đăng sản phẩm lên shop**, khung **Đăng theo nhịp**
 | Nghỉ giữa 2 lượt (cùng shop) từ ... đến ... phút | Mỗi lần nghỉ một khoảng ngẫu nhiên trong đó | 3 - 8 phút |
 | Chỉ chạy trong khung giờ | Ngoài khung giờ thì chờ tới đầu khung giờ hôm sau (lệch ngẫu nhiên vài phút) | 08:00 - 22:00 |
 
-- Dòng tím trong khung báo trước lịch: "Dự kiến 60 lượt: hôm nay 20 lượt, ngày mai 20 lượt, 21/12 20 lượt".
+- Dòng tím phía trên nút Bắt đầu đăng báo trước lịch: "Dự kiến 60 lượt: hôm nay 20 lượt, ngày mai 20 lượt, 21/12 20 lượt".
 - Bấm **Bắt đầu đăng**: các lượt hiện **Chờ đến giờ** (màu tím) trong Theo dõi đăng, cột Ghi chú có giờ dự kiến. Các shop chạy song song, nhưng trên **mỗi shop** các lượt cách nhau bằng thời gian nghỉ. Mỗi shop đăng các sản phẩm theo **thứ tự ngẫu nhiên** khác nhau.
 - Hạn mức tính cả các lượt đã chạy trước đó trong ngày (kể cả lượt đăng không theo nhịp). Lượt thấy shop có sẵn sản phẩm (không đăng) thì không tính. "Xóa lịch sử đã xong" không làm mất số lượt đã chạy trong ngày.
 - Tới giờ, app kiểm tra lại khung giờ, hạn mức và thời gian nghỉ rồi mới chạy. Ví dụ: tắt app qua đêm, sáng mở lại thấy nhiều lượt quá giờ, app không chạy dồn mà rải lại, mỗi shop 1 lượt rồi nghỉ, cột Ghi chú ghi "Dời tới ... (lý do)".
@@ -289,6 +302,7 @@ app_shoppe/
   learn.py          học cách điền form từ file ghi thao tác của extension
   products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước/ngành hàng, kiểm tra
   pacing.py         đăng theo nhịp: xếp lịch theo hạn mức / ngày, nghỉ ngẫu nhiên, khung giờ
+  variants.py       nội dung khác nhau cho từng shop: mẫu {a|b}, đảo dòng gạch đầu dòng, giá chênh
   shopee_poster.py  điền form Thêm sản phẩm trên Kênh Người Bán, chụp cấu trúc trang
   shop_check.py     trước khi đăng: tìm tên trong trang Sản phẩm của tôi của shop
   backup.py         sao lưu zip
@@ -310,5 +324,4 @@ Chạy test: `python -m pip install -r requirements-dev.txt` rồi `python -m py
 
 ## Dự kiến
 
-- Biến thể nội dung cho từng shop (tên/mô tả khác nhau).
 - Bảng tổng hợp đơn hàng và tin nhắn.

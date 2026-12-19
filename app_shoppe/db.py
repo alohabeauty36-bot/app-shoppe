@@ -135,6 +135,11 @@ DEFAULT_SETTINGS = {
     "post_pace_gap_max": "8",
     "post_pace_start": "08:00",
     "post_pace_end": "22:00",
+    # Nội dung khác nhau giữa các shop: mẫu {a|b}, đảo dòng gạch đầu dòng, giá chênh ±% (0 = giữ nguyên)
+    "post_var_spin": "1",
+    "post_var_shuffle": "1",
+    "post_var_price_pct": "0",
+    "post_var_price_round": "1000",
 }
 
 # Trạng thái lượt đăng

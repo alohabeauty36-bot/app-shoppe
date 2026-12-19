@@ -11,24 +11,30 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QDoubleSpinBox,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSpinBox,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QTimeEdit,
     QVBoxLayout,
+    QWidget,
 )
 
-from .. import pacing
+from .. import pacing, variants
 from ..db import Database, Profile
 from ..products import Product, has_errors, parse_int, validate
 from ..shopee_poster import PostOptions
+from .posting import variation_from_settings
 from .product_editor import ProductDialog  # noqa: F401  (Thêm/Sửa sản phẩm, chia mục)
 
 
@@ -52,7 +58,7 @@ class PostDialog(QDialog):
         self.profiles = profiles
         self._preview = preview   # (product_ids, profile_ids, PaceConfig, skip_saved) -> list[datetime]
         self.setWindowTitle("Đăng sản phẩm lên shop")
-        self.resize(800, 840)
+        self.resize(800, 760)
 
         info = QLabel(f"Sẽ đăng <b>{len(products)}</b> sản phẩm. Chọn các shop cần đăng:")
 
@@ -141,23 +147,32 @@ class PostDialog(QDialog):
             "chọn <b>Ngành hàng</b> đã lưu trong sản phẩm (chưa có thì Shopee gợi ý / bạn chọn; lưu xong app nhớ), "
             "tự điền giá, kho, cân nặng, kích thước. "
             "App chọn Thương hiệu theo ô trên. Bạn kiểm tra thuộc tính bắt buộc còn lại (xuất xứ, hạn sử dụng...) "
-            "rồi bấm Lưu.<br>"
-            "⚠ Đăng cùng một nội dung y hệt lên nhiều shop dễ bị Shopee coi là đăng trùng. "
-            "Nên chỉnh tên/mô tả/ảnh cho khác nhau giữa các shop."
+            "rồi bấm Lưu."
         )
         note.setWordWrap(True)
         note.setStyleSheet("color: #555")
 
+        var_box = self._build_variation()
+
         buttons = _buttons(self, "Bắt đầu đăng")
         buttons.accepted.connect(self._ok)
+
+        opt_page = QWidget()
+        opt_lay = QVBoxLayout(opt_page)
+        opt_lay.addLayout(form)
+        opt_lay.addWidget(note)
+        opt_lay.addStretch(1)
+        self.option_tabs = QTabWidget()
+        self.option_tabs.addTab(opt_page, "Tùy chọn")
+        self.option_tabs.addTab(pace_box, "Đăng theo nhịp")
+        self.option_tabs.addTab(var_box, "Nội dung theo shop")
 
         layout = QVBoxLayout(self)
         layout.addWidget(info)
         layout.addLayout(quick)
         layout.addWidget(self.table, 1)
-        layout.addLayout(form)
-        layout.addWidget(pace_box)
-        layout.addWidget(note)
+        layout.addWidget(self.option_tabs)
+        layout.addWidget(self.estimate)
         layout.addWidget(buttons)
 
         self.selected_profile_ids: list[int] = []
@@ -166,6 +181,7 @@ class PostDialog(QDialog):
         self.stock_value: int | None = None
         self.pace: pacing.PaceConfig | None = None
         self.allow_no_proxy = False
+        self.variation_value: variants.Variation | None = None
 
         self._estimate_timer = QTimer(self, singleShot=True, interval=250)
         self._estimate_timer.timeout.connect(self._update_estimate)
@@ -211,7 +227,11 @@ class PostDialog(QDialog):
         form.addRow("Nghỉ giữa 2 lượt (cùng shop)", row("từ", self.gap_min, "đến", self.gap_max,
                                                         "(ngẫu nhiên)"))
         form.addRow("Chỉ chạy trong khung giờ", row(self.win_start, "đến", self.win_end))
-        form.addRow("", self.estimate)
+        hint = QLabel("Lượt chưa tới giờ hiện \"Chờ đến giờ\" trong Theo dõi đăng. Mỗi shop đăng các sản phẩm theo "
+                      "thứ tự ngẫu nhiên. App cần đang mở thì lượt mới chạy (tắt rồi mở lại app vẫn chạy tiếp).")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #555")
+        form.addRow(hint)
         box.setToolTip("Lượt chưa tới giờ hiện \"Chờ đến giờ\" trong Theo dõi đăng. Mỗi shop một thứ tự sản phẩm "
                        "ngẫu nhiên. App cần đang mở thì lượt mới chạy (tắt app rồi mở lại vẫn chạy tiếp).")
         for w in (self.per_day, self.gap_min, self.gap_max):
@@ -220,6 +240,75 @@ class PostDialog(QDialog):
             w.timeChanged.connect(lambda _: self._estimate_timer.start())
         box.toggled.connect(lambda _: self._estimate_timer.start())
         return box
+
+    # -------------------------------------------------------------- nội dung theo shop
+    def _build_variation(self) -> QWidget:
+        page = QWidget()
+        cur = variation_from_settings(self.db)
+        self.var_spin = QCheckBox("Dùng mẫu {a|b} trong tên, mô tả: mỗi shop một cách viết")
+        self.var_spin.setChecked(cur.spin)
+        self.var_spin.setToolTip("Vd tên \"{Trà|Trà thảo mộc} Mộc Tâm {hộp 30 gói|30 túi lọc}\": shop này đăng "
+                                 "\"Trà Mộc Tâm 30 túi lọc\", shop kia \"Trà thảo mộc Mộc Tâm hộp 30 gói\"...\n"
+                                 "Cùng sản phẩm, cùng shop thì luôn ra cùng một cách viết.\n"
+                                 "Tắt: dùng cách viết đầu tiên của mỗi {a|b}.")
+        self.var_shuffle = QCheckBox("Đảo thứ tự các dòng gạch đầu dòng trong mô tả (cụm từ 3 dòng trở lên)")
+        self.var_shuffle.setChecked(cur.shuffle_bullets)
+        self.var_shuffle.setToolTip("Dòng bắt đầu bằng -, +, •, ✓, ✔, 🌿... đứng liền nhau. Danh sách đánh số "
+                                    "1. 2. 3. thì giữ nguyên thứ tự.")
+        self.var_pct = QDoubleSpinBox()
+        self.var_pct.setRange(0, 20)
+        self.var_pct.setSingleStep(0.5)
+        self.var_pct.setDecimals(1)
+        self.var_pct.setSuffix(" %")
+        self.var_pct.setSpecialValueText("giữ nguyên giá")
+        self.var_pct.setValue(cur.price_pct)
+        self.var_round = QComboBox()
+        for v in (100, 500, 1000, 5000):
+            self.var_round.addItem(f"{v:,}đ".replace(",", "."), v)
+        self.var_round.setCurrentIndex(max(0, self.var_round.findData(cur.price_round)))
+        price_row = QHBoxLayout()
+        for w in (QLabel("Giá chênh ngẫu nhiên ±"), self.var_pct, QLabel("làm tròn tới"), self.var_round):
+            price_row.addWidget(w)
+        price_row.addStretch(1)
+        self.var_stats = QLabel()
+        self.var_stats.setWordWrap(True)
+        self.var_stats.setStyleSheet("color: #555")
+        preview_btn = QPushButton("Xem trước nội dung từng shop...")
+        preview_btn.clicked.connect(self._preview_content)
+        lay = QVBoxLayout(page)
+        lay.addWidget(self.var_spin)
+        lay.addWidget(self.var_shuffle)
+        lay.addLayout(price_row)
+        lay.addWidget(self.var_stats)
+        btn_row = QHBoxLayout()
+        btn_row.addWidget(preview_btn)
+        btn_row.addStretch(1)
+        lay.addLayout(btn_row)
+        lay.addStretch(1)
+        spun = sum(1 for p in self.products if variants.has_spin(p.name))
+        spun_desc = sum(1 for p in self.products if variants.has_spin(p.full_description()))
+        if spun or spun_desc:
+            self.var_stats.setText(f"{spun}/{len(self.products)} sản phẩm có mẫu {{a|b}} trong tên, "
+                                   f"{spun_desc}/{len(self.products)} trong mô tả. Viết mẫu trong cửa sổ Sửa sản phẩm.")
+        else:
+            self.var_stats.setText("⚠ Các sản phẩm này chưa có mẫu {a|b}: mọi shop sẽ đăng cùng một tên. Đăng y hệt lên "
+                                   "nhiều shop dễ bị Shopee coi là đăng trùng. Viết mẫu trong cửa sổ Sửa sản phẩm, vd "
+                                   "\"{Trà|Trà thảo mộc} Mộc Tâm {hộp 30 gói|30 túi lọc}\".")
+        return page
+
+    def variation(self) -> variants.Variation:
+        return variants.Variation(spin=self.var_spin.isChecked(), shuffle_bullets=self.var_shuffle.isChecked(),
+                                  price_pct=self.var_pct.value(), price_round=int(self.var_round.currentData()))
+
+    def _preview_content(self) -> None:
+        ids = self.checked_ids()
+        if not ids:
+            QMessageBox.information(self, "Xem trước", "Hãy tích chọn shop cần đăng.")
+            return
+        names = {p.id: p.name for p in self.profiles}
+        price = parse_int(self.default_price.text())
+        ContentPreviewDialog(self, self.products, [(i, names.get(i, f"#{i}")) for i in ids], self.variation(),
+                             price).exec()
 
     def pace_config(self) -> pacing.PaceConfig:
         return pacing.PaceConfig(per_day=self.per_day.value(), gap_min=self.gap_min.value(),
@@ -305,6 +394,12 @@ class PostDialog(QDialog):
             if ans == QMessageBox.StandardButton.Cancel:
                 return
             self.allow_no_proxy = ans == QMessageBox.StandardButton.Yes
+        var = self.variation()
+        for key, value in (("post_var_spin", "1" if var.spin else "0"),
+                           ("post_var_shuffle", "1" if var.shuffle_bullets else "0"),
+                           ("post_var_price_pct", f"{var.price_pct:g}"), ("post_var_price_round", str(var.price_round))):
+            self.db.set_setting(key, value)
+        self.variation_value = var
         self.pace = pace
         self.selected_profile_ids = ids
         self.price_value = price
@@ -317,3 +412,60 @@ class PostDialog(QDialog):
             check_existing=self.check_existing.isChecked(),
         )
         self.accept()
+
+
+class ContentPreviewDialog(QDialog):
+    """Xem trước tên / giá / mô tả mà từng shop sẽ đăng (theo mẫu {a|b} và các tùy chọn nội dung)."""
+
+    MAX_ROWS = 500
+
+    def __init__(self, parent, products: list[Product], shops: list[tuple[int, str]], var: variants.Variation,
+                 default_price: int | None = None):
+        super().__init__(parent)
+        self.setWindowTitle("Xem trước nội dung từng shop")
+        self.resize(980, 620)
+        self.rows: list[tuple[str, str, str, str]] = []
+        for product in products:
+            desc_tpl = product.full_description()
+            base = product.price if product.price else default_price
+            for pid, shop in shops:
+                if len(self.rows) >= self.MAX_ROWS:
+                    break
+                price = variants.price_for(base, product.id, pid, var)
+                self.rows.append((shop, variants.name_for(product.name, product.id, pid, var),
+                                  f"{price:,}".replace(",", ".") if price else "",
+                                  variants.description_for(desc_tpl, product.id, pid, var)))
+        names = [r[1] for r in self.rows]
+        dup = len(names) - len(set(names))
+        head = QLabel(f"{len(self.rows)} lượt, {len(set(names))} tên khác nhau"
+                      + (f" ({dup} lượt trùng tên với lượt khác - thêm cách viết {{a|b}} để khác nhau hơn)"
+                         if dup else "") + ". Chọn một dòng để xem mô tả.")
+        head.setWordWrap(True)
+        self.table = QTableWidget(len(self.rows), 3)
+        self.table.setHorizontalHeaderLabels(["Shop", "Tên đăng lên Shopee", "Giá"])
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        for r, (shop, name, price, _) in enumerate(self.rows):
+            for c, v in enumerate((shop, name, price)):
+                self.table.setItem(r, c, QTableWidgetItem(v))
+        self.table.resizeColumnsToContents()
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.desc = QPlainTextEdit()
+        self.desc.setReadOnly(True)
+        self.table.currentCellChanged.connect(lambda r, *_: self.desc.setPlainText(
+            self.rows[r][3] if 0 <= r < len(self.rows) else ""))
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.addWidget(self.table)
+        split.addWidget(self.desc)
+        split.setSizes([600, 380])
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        box.button(QDialogButtonBox.StandardButton.Close).setText("Đóng")
+        box.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addWidget(head)
+        lay.addWidget(split, 1)
+        lay.addWidget(box)
+        if self.rows:
+            self.table.selectRow(0)

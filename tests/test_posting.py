@@ -70,7 +70,7 @@ class FakeMain(QtCore.QObject):
 def env(app, tmp_path, monkeypatch):
     monkeypatch.setenv("APP_SHOPPE_DATA", str(tmp_path / "data"))
     monkeypatch.setattr(posting, "build_payload",
-                        lambda job_id, product, price, stock, frame="": PostPayload(job_id, product.name, "", []))
+                        lambda job_id, product, price, stock, frame="", **kw: PostPayload(job_id, product.name, "", []))
     monkeypatch.setattr(posting, "load_config", lambda: {})
     db = Database(tmp_path / "app.db")
     main = FakeMain(db)
@@ -226,3 +226,43 @@ def test_learn_category(env):
     ctl._on_learn(job, "category", "Thực phẩm và đồ uống > Đồ uống > Cà phê")   # khác: không ghi đè, báo
     assert db.get_product(products[0].id).category.endswith("Trà")
     assert {r["key"]: r for r in db.list_steps(job)}["category"]["status"] == STEP_WARN
+
+
+def test_job_names_follow_shop_variant(env):
+    db, main, ctl, products = env
+    from app_shoppe import variants
+    p = products[0]
+    p.name = "{Trà|Trà thảo mộc} số 0 {hộp 30 gói|30 túi lọc}"
+    db.update_product(p)
+    pids = list(main.profiles)
+    ctl.start(_req([db.get_product(p.id)], pids, pace=None))
+    rows = {r["profile_id"]: r for r in db.list_jobs()}
+    for pid in pids:
+        assert rows[pid]["product_name"] == variants.name_for(p.name, p.id, pid, None)
+    ctl.start(_req([db.get_product(p.id)], pids[:1], variation=variants.Variation(spin=False)))
+    row = db.scheduled_jobs()[0]
+    assert row["product_name"] == "Trà số 0 hộp 30 gói"
+    assert posting.decode_options(row["options"])["variation"].spin is False
+
+
+def test_build_payload_applies_variation(tmp_path):
+    from PIL import Image
+
+    from app_shoppe import variants
+    cover, gallery = tmp_path / "cover", tmp_path / "gal"
+    cover.mkdir()
+    gallery.mkdir()
+    Image.new("RGB", (50, 50), "red").save(cover / "c.jpg")
+    for i in range(8):
+        Image.new("RGB", (50, 50), (i * 20, 0, 0)).save(gallery / f"{i}.jpg")
+    p = Product(id=5, name="{Trà|Chè} Mộc Tâm hộp 30 gói", description="Ngon\n- a\n- b\n- c\n- d",
+                cover_folder=str(cover), image_folder=str(gallery), price=100000)
+    var = variants.Variation(price_pct=10, price_round=1000)
+    a = posting.build_payload(1, p, None, None, profile_id=1, variation=var)
+    b = posting.build_payload(2, p, None, None, profile_id=1, variation=var)
+    assert (a.name, a.description, a.price) == (b.name, b.description, b.price)    # cùng shop: như nhau
+    assert a.name in ("Trà Mộc Tâm hộp 30 gói", "Chè Mộc Tâm hộp 30 gói")
+    assert 90000 <= a.price <= 110000 and a.price % 1000 == 0
+    names = {posting.build_payload(3, p, None, None, profile_id=i).name for i in range(1, 20)}
+    assert len(names) == 2
+    assert posting.build_payload(4, p, None, None, profile_id=1).price == 100000      # mặc định giữ giá

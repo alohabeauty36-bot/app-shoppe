@@ -78,6 +78,7 @@ class MainWindow(QMainWindow):
         self.profiles: dict[int, Profile] = {}
         self._dups: set[int] = set()
         self.checking: set[int] = set()
+        self._quiet_open: set[int] = set()   # profile đang được mở tự động: lỗi thì không hiện hộp thoại
         self.preparing: set[int] = set()  # đang kiểm tra proxy trước khi mở / đang khởi động
         self.open_queue: list[int] = []
         self.open_timer = QTimer(self)
@@ -219,6 +220,11 @@ class MainWindow(QMainWindow):
                          "Nhập sản phẩm từ Excel, kiểm tra và đăng lên nhiều shop")
         self.tabs.addTab(self.history_tab, HistoryTab.TAB_TITLE, "activity",
                          "Từng bước của mỗi lượt đăng, lỗi và việc cần bạn xử lý")
+        from .health_tab import HealthTab
+
+        self.health_tab = HealthTab(self)
+        self.tabs.addTab(self.health_tab, HealthTab.TAB_TITLE, "heart",
+                         "Proxy, đăng nhập, sản phẩm vi phạm, Sao Quả Tạ của từng shop")
         self.btn_update = self.tabs.add_system_button("Cập nhật", "update", self.open_update)
         self.btn_update.setToolTip("Kiểm tra và cài bản mới")
         self.tabs.add_system_button("Cài đặt", "settings", self.open_settings)
@@ -530,6 +536,7 @@ class MainWindow(QMainWindow):
                 self._launch(pid)
             else:
                 self.preparing.discard(pid)
+                self._quiet_open.discard(pid)
                 self.status(f"Không mở {self.profiles[pid].name}: proxy lỗi - {result.error}", 15000)
                 self.signals.open_aborted.emit(pid, f"Proxy lỗi: {result.error}")
         if not self.checking:
@@ -554,6 +561,8 @@ class MainWindow(QMainWindow):
         if not ids:
             return already
         no_proxy = [i for i in ids if self.profiles[i].proxy is None]
+        if not interactive:
+            self._quiet_open.update(ids)
         if no_proxy and not interactive:
             if not allow_no_proxy:
                 ids = [i for i in ids if i not in no_proxy]
@@ -629,6 +638,7 @@ class MainWindow(QMainWindow):
 
     def _on_opened(self, pid: int, channel: str) -> None:
         self.preparing.discard(pid)
+        self._quiet_open.discard(pid)
         self.db.mark_opened(pid)
         if pid in self.profiles:
             self.profiles[pid] = self.db.get_profile(pid)
@@ -642,7 +652,11 @@ class MainWindow(QMainWindow):
         name = self.profiles[pid].name if pid in self.profiles else f"#{pid}"
         log.error("Mở %s thất bại: %s", name, message)
         self.signals.open_aborted.emit(pid, message)
-        QMessageBox.warning(self, "Không mở được trình duyệt", f"{name}\n\n{message}")
+        if pid in self._quiet_open:   # mở tự động (theo lịch / kiểm tra sức khỏe): không hiện hộp thoại
+            self._quiet_open.discard(pid)
+            self.status(f"Không mở được {name}: {message}", 15000)
+        else:
+            QMessageBox.warning(self, "Không mở được trình duyệt", f"{name}\n\n{message}")
         self.schedule_refresh()
 
     def _on_closed(self, pid: int) -> None:

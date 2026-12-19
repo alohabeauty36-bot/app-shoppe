@@ -109,6 +109,20 @@ CREATE TABLE IF NOT EXISTS job_starts (
     at          TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_job_starts_profile ON job_starts(profile_id, at);
+-- Sức khỏe shop: kết quả lần kiểm tra trên Shopee gần nhất của từng shop
+CREATE TABLE IF NOT EXISTS shop_health (
+    profile_id   INTEGER PRIMARY KEY,
+    at           TEXT NOT NULL,
+    logged_in    INTEGER,            -- 1 / 0 / NULL (không xác định)
+    live         INTEGER,
+    violation    INTEGER,
+    reviewing    INTEGER,
+    unpublished  INTEGER,
+    penalty      INTEGER,            -- điểm Sao Quả Tạ
+    detail       TEXT NOT NULL DEFAULT '',
+    screenshot   TEXT NOT NULL DEFAULT '',
+    debug_file   TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -488,6 +502,48 @@ class Database:
             self.conn.execute("UPDATE post_jobs SET scheduled_at=?, message=?, updated_at=? WHERE id=? AND status=?",
                               (scheduled_at, message, now_text(), job_id, JOB_SCHEDULED))
             self.conn.commit()
+
+    # ---------------- sức khỏe shop ----------------
+    def save_health(self, profile_id: int, scan) -> None:
+        """Lưu kết quả health.HealthScan của shop (ghi đè lần trước)."""
+        c = scan.counts or {}
+        logged = None if scan.logged_in is None else int(bool(scan.logged_in))
+        with self._lock:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO shop_health (profile_id, at, logged_in, live, violation, reviewing, "
+                "unpublished, penalty, detail, screenshot, debug_file) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (profile_id, scan.at or now_text(), logged, c.get("live"), c.get("violation"), c.get("reviewing"),
+                 c.get("unpublished"), scan.penalty, scan.detail, scan.screenshot, scan.debug_file))
+            self.conn.commit()
+
+    def health_rows(self) -> dict[int, dict]:
+        with self._lock:
+            return {r["profile_id"]: dict(r) for r in self.conn.execute("SELECT * FROM shop_health").fetchall()}
+
+    def shop_activity(self, since: str) -> dict[int, dict]:
+        """Theo shop: số lượt lưu / lỗi từ ``since``, lần lưu gần nhất, lỗi đăng nhập gần nhất, số lượt chờ."""
+        out: dict[int, dict] = {}
+        with self._lock:
+            for r in self.conn.execute(
+                    "SELECT profile_id, SUM(status=? AND updated_at>=?) AS saved, SUM(status=? AND updated_at>=?) "
+                    "AS errors, MAX(CASE WHEN status=? THEN updated_at END) AS last_saved, SUM(status=?) AS sched "
+                    "FROM post_jobs GROUP BY profile_id",
+                    (JOB_SAVED, since, JOB_ERROR, since, JOB_SAVED, JOB_SCHEDULED)).fetchall():
+                out[r["profile_id"]] = {"saved_24h": r["saved"] or 0, "errors_24h": r["errors"] or 0,
+                                        "last_saved": r["last_saved"] or "", "scheduled": r["sched"] or 0,
+                                        "last_login_error": ""}
+            # shop_posts giữ lần lưu kể cả khi đã xóa lịch sử lượt đăng
+            for r in self.conn.execute("SELECT profile_id, MAX(at) AS at FROM shop_posts WHERE status='posted' "
+                                       "GROUP BY profile_id").fetchall():
+                d = out.setdefault(r["profile_id"], {"saved_24h": 0, "errors_24h": 0, "last_saved": "",
+                                                     "scheduled": 0, "last_login_error": ""})
+                d["last_saved"] = max(d["last_saved"], r["at"] or "")
+            for r in self.conn.execute(
+                    "SELECT j.profile_id, MAX(s.updated_at) AS at FROM post_steps s JOIN post_jobs j ON j.id=s.job_id "
+                    "WHERE s.key='login' AND s.status=? GROUP BY j.profile_id", (STEP_ERROR,)).fetchall():
+                if r["profile_id"] in out:
+                    out[r["profile_id"]]["last_login_error"] = r["at"] or ""
+        return out
 
     def set_job_schedule(self, job_id: int, scheduled_at: str, options: str, message: str) -> None:
         with self._lock:

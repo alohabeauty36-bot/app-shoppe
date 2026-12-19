@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.14.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.15.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -120,6 +120,31 @@ Chọn sản phẩm → **Đăng lên shop...** → tích các shop → **Bắt 
 6. **Chứng từ sản phẩm** (nếu ngành hàng có mục này): app bấm "Thêm Chứng từ", trong popup "Chỉnh sửa Chứng từ Sản phẩm" điền **Số chứng từ**, tải **Tài liệu Giấy phép** (tối đa 3 tệp .jpg/.png/.pdf) và **chờ thanh loading màu xanh dưới từng tệp biến mất** (bộ đếm "Tải tệp lên (n/3)" tăng ngay khi chọn tệp nên không dùng để biết đã tải xong), chọn **Có hiệu lực vĩnh viễn**, rồi chỉ bấm **Xác nhận** khi cả 3 đã xong. Nhập số chứng từ và chọn tệp ở mục "Chứng từ sản phẩm" trong cửa sổ Thêm/Sửa sản phẩm, hoặc cột 17-18 của Excel ("Số chứng từ", "Tài liệu chứng từ": các tệp cách nhau bằng dấu ; hoặc 1 thư mục). Thiếu số hoặc tệp thì app không mở popup; popup chưa đủ thì app không bấm Xác nhận mà để nguyên cho bạn làm tiếp, kèm cảnh báo.
 7. App liệt kê các **thuộc tính bắt buộc** còn trống (Thương hiệu, Xuất xứ, Hạn sử dụng...). Bạn điền rồi bấm **Lưu & Hiển thị**. Nếu bật "Tự bấm nút Lưu", app chỉ tự bấm khi mọi bước đều xong và không còn thuộc tính bắt buộc trống.
 8. Trang rời khỏi form thì ghi nhận **Đã lưu**. App nhớ sản phẩm nào đã đăng lên shop nào để không đăng lặp. (Nếu bạn bấm **Hủy** trên Shopee, trang cũng rời form: hãy kiểm tra lại trong danh sách sản phẩm.)
+
+### Sức khỏe shop (từ 0.15.0)
+
+Trang **Sức khỏe shop** ở thanh bên: mỗi shop một dòng, xếp **Có vấn đề** (đỏ) → **Cần xem** (vàng) → **Tốt** (xanh), shop có vấn đề lên đầu. Số shop có vấn đề hiện trên thanh bên. Chọn một shop để xem lý do ở dưới bảng.
+
+| Cột | Lấy từ đâu |
+|---|---|
+| Proxy | Lần kiểm tra proxy gần nhất (nút **Kiểm tra proxy**) |
+| Đăng nhập | Dấu hiệu mới nhất: lần kiểm tra trên Shopee, lượt đăng bị chuyển sang trang đăng nhập, hoặc lượt đăng thành công |
+| Đang bán, Vi phạm, Chờ duyệt | Số trên các thẻ của trang **Sản phẩm của tôi** (vd "Vi phạm (2)") |
+| Sao Quả Tạ | Trang **Sức khỏe tài khoản** của shop |
+| Đăng 24 giờ (lưu / lỗi), Chờ đến giờ | Lịch sử lượt đăng trong app |
+
+**Kiểm tra trên Shopee**: chọn shop (không chọn = tất cả) rồi bấm. App mở trình duyệt từng shop (**tối đa 2 shop cùng lúc**, không hiện hộp thoại), mở tab mới đọc 2 trang trên rồi đóng tab. Shop do app tự mở để kiểm tra thì đóng lại sau khi xong (bỏ tích "Đóng trình duyệt sau khi kiểm tra" nếu muốn giữ); shop bạn đang mở hoặc đang có lượt đăng thì giữ nguyên. Shop chưa có proxy: app hỏi một lần có mở bằng IP thật không. Nút **Dừng** bỏ các shop chưa tới lượt.
+
+Cách đánh giá:
+- **Có vấn đề**: proxy lỗi, shop đã bị đăng xuất, có sản phẩm vi phạm, từ 3 điểm Sao Quả Tạ.
+- **Cần xem**: chưa có proxy / chưa kiểm tra proxy, proxy hoặc IP trùng shop khác, 1–2 điểm Sao Quả Tạ, từ 3 lượt đăng lỗi trong 24 giờ (nhiều hơn lượt lưu), không đọc được số sản phẩm vi phạm.
+- Ghi chú thêm (không tính là vấn đề): chưa kiểm tra trên Shopee, kết quả cũ hơn 3 ngày, sản phẩm đang chờ duyệt.
+
+Các nút khác: **Mở trang Vi phạm** (mở trang sản phẩm vi phạm trong trình duyệt của shop đang chọn), **Xem ảnh chụp** (khi lần kiểm tra không đọc được).
+
+> Phần đọc trang Shopee được kiểm thử trên trang mô phỏng. Không đọc được số trên các thẻ hay Điểm Sao Quả Tạ thì app ghi "?" và lưu ảnh chụp + chữ trên trang vào `data/diagnostics/suc_khoe_shop...` (.png, .json). Gửi các file đó để chỉnh. Nhãn và địa chỉ trang nằm ở mục `health` trong `data/shopee_form.json` (vd thêm nhãn thẻ vào `tabs.violation`).
+
+Từ bản này, lượt đăng theo lịch và kiểm tra sức khỏe tự mở trình duyệt mà lỗi thì chỉ báo ở thanh trạng thái, không hiện hộp thoại chặn màn hình.
 
 ### Nội dung khác nhau cho từng shop (từ 0.14.0)
 
@@ -303,6 +328,7 @@ app_shoppe/
   products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước/ngành hàng, kiểm tra
   pacing.py         đăng theo nhịp: xếp lịch theo hạn mức / ngày, nghỉ ngẫu nhiên, khung giờ
   variants.py       nội dung khác nhau cho từng shop: mẫu {a|b}, đảo dòng gạch đầu dòng, giá chênh
+  health.py         sức khỏe shop: đọc thẻ sản phẩm / Sao Quả Tạ trên Shopee, đánh giá từng shop
   shopee_poster.py  điền form Thêm sản phẩm trên Kênh Người Bán, chụp cấu trúc trang
   shop_check.py     trước khi đăng: tìm tên trong trang Sản phẩm của tôi của shop
   backup.py         sao lưu zip
@@ -316,6 +342,7 @@ app_shoppe/
   gui/products_tab.py, gui/product_dialogs.py, gui/history_tab.py, gui/posting.py   đăng sản phẩm
   gui/product_editor.py  cửa sổ Thêm/Sửa sản phẩm chia 5 mục, kiểm tra trực tiếp khi gõ
   gui/shop_status.py     cửa sổ Theo shop: sản phẩm đã/chưa đăng trên từng shop, xuất Excel
+  gui/health_tab.py      trang Sức khỏe shop, kiểm tra hàng loạt trên Shopee
 chrome-extension/   extension Chrome ghi thao tác (Manifest V3)
 tests/              pytest
 ```

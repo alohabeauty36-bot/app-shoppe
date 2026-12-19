@@ -272,8 +272,14 @@ class ProductsTab(QWidget):
         if not result.products:
             QMessageBox.warning(self, "Không có dữ liệu", "\n".join(result.errors) or "Không có dòng nào.")
             return
-        existing = {p.name.strip().lower() for p in self.products.values()}
-        dup = [p for p in result.products if p.name.strip().lower() in existing]
+        # Trùng tên với danh sách, hoặc với dòng phía trên trong cùng file
+        names = prod.NameIndex(self.db.list_products())
+        dup: list[tuple[prod.Product, prod.NameMatch]] = []
+        for p in result.products:
+            found = names.find(p.name)
+            if found:
+                dup.append((p, found[0]))
+            names.add(p)
         msg = f"Đọc được {len(result.products)} sản phẩm."
         n_bad = sum(1 for p in result.products if prod.has_errors(prod.validate(p)))
         if n_bad:
@@ -282,7 +288,11 @@ class ProductsTab(QWidget):
             msg += "\n\nBỏ qua:\n" + "\n".join(result.errors[:8])
         skip_dup = False
         if dup:
-            msg += f"\n\n{len(dup)} sản phẩm trùng tên với sản phẩm đã có."
+            msg += f"\n\n⚠ {len(dup)} sản phẩm trùng tên:\n" + "\n".join(
+                f"• {p.name} (" + (f"đã có, ID {m.product.id}" if m.product.id else "trùng dòng khác trong file") + ")"
+                for p, m in dup[:8])
+            if len(dup) > 8:
+                msg += f"\n• ... và {len(dup) - 8} sản phẩm khác"
             ok, skip_dup = ask_yes_no(self, "Nhập Excel", msg + "\n\nNhập vào danh sách?",
                                       "Bỏ qua các sản phẩm trùng tên")
         else:
@@ -290,13 +300,15 @@ class ProductsTab(QWidget):
         if not ok:
             return
         added = 0
+        skip = {id(p) for p, _ in dup} if skip_dup else set()
         for p in result.products:
-            if skip_dup and p.name.strip().lower() in existing:
+            if id(p) in skip:
                 continue
             self.db.add_product(p)
             added += 1
         self.refresh()
-        self.main.status(f"Đã nhập {added} sản phẩm từ Excel")
+        self.main.status(f"Đã nhập {added} sản phẩm từ Excel"
+                         + (f", bỏ qua {len(skip)} sản phẩm trùng tên" if skip else ""))
 
     def save_template(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Lưu file Excel mẫu", "mau_san_pham.xlsx", "Excel (*.xlsx)")
@@ -313,7 +325,8 @@ class ProductsTab(QWidget):
         return sorted({p.category for p in self.db.list_products() if p.category})
 
     def add_product(self) -> None:
-        dlg = ProductDialog(self, profiles=self._profiles_for_preview(), categories=self._categories())
+        dlg = ProductDialog(self, profiles=self._profiles_for_preview(), categories=self._categories(),
+                            existing=self.db.list_products())
         if dlg.exec() and dlg.result_product:
             self.db.add_product(dlg.result_product)
             self.refresh()
@@ -323,7 +336,7 @@ class ProductsTab(QWidget):
         if len(ids) != 1:
             return
         dlg = ProductDialog(self, self.db.get_product(ids[0]), self._profiles_for_preview(),
-                            categories=self._categories())
+                            categories=self._categories(), existing=self.db.list_products())
         if dlg.exec() and dlg.result_product:
             self.db.update_product(dlg.result_product)
             self.refresh()

@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.16.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.17.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -98,6 +98,11 @@ Cửa sổ chia thành **5 mục** ở cột trái, bấm để chuyển (hoặc
 | Thông tin chi tiết | **Ngành hàng trên Shopee** (từ 0.13.0, gõ vài chữ để chọn lại ngành hàng đã dùng ở sản phẩm khác), Thương hiệu, Xuất xứ (gõ vài chữ để chọn nhanh), Hạn sử dụng ("1 năm" → 12 tháng), Tên/Địa chỉ tổ chức chịu trách nhiệm sản xuất, đếm ký tự /80 |
 
 - **Dòng sản phẩm** (từ 0.10.1): sản phẩm mới được app tự chọn theo tên đang gõ ("Cà phê rang xay..." → Cà phê), bấm chọn tay thì app thôi tự đổi. Sản phẩm có từ bản cũ được đoán theo tên một lần khi mở app; không đoán được thì là **Khác**. Trang Sản phẩm có cột **Dòng SP**, ô tìm kiếm tìm được theo dòng (vd gõ "cà phê").
+- **Cảnh báo trùng tên** (từ 0.17.0): đang gõ tên mà danh sách đã có sản phẩm cùng tên thì báo vàng ngay dưới ô Tên. Bấm **Lưu sản phẩm** thì app hiện các sản phẩm trùng (ID, dòng, quy cách, SKU) và hỏi **Sửa tên** hay **Vẫn thêm**.
+  - Không phân biệt hoa/thường, khoảng trắng thừa, kiểu gõ dấu. Khác dấu ("Tra hoa cuc" và "Trà hoa cúc") hoặc dài hơn vài chữ thì không tính là trùng.
+  - Tên có mẫu `{a|b}`: báo khi hai sản phẩm có thể ra cùng một cách viết (so tối đa 300 cách viết mỗi tên).
+  - Sửa sản phẩm cũ: chỉ hỏi khi bạn đổi sang tên đã có.
+  - **Nhập Excel**: liệt kê tên các sản phẩm trùng, gồm cả dòng trùng nhau trong cùng file; tích "Bỏ qua các sản phẩm trùng tên" để chỉ nhập sản phẩm chưa có.
 - Mỗi mục có **huy hiệu**: số thứ tự (chưa xem), **✓** (đủ), **n lưu ý** (vàng, vẫn đăng được), **n lỗi** (đỏ, phải sửa mới đăng được). Lỗi hiện ngay dưới đúng ô.
 - Sản phẩm mới: lỗi chỉ tô đỏ sau khi bạn đã gõ vào ô hoặc đã chuyển sang mục khác, nên form trống không đỏ cả trang.
 - Sửa sản phẩm đang lỗi (vd nhấp đúp từ cột "Kiểm tra"): cửa sổ mở thẳng tới mục có lỗi đầu tiên.

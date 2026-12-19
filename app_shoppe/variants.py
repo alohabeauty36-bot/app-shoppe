@@ -14,6 +14,7 @@ import hashlib
 import random
 import re
 from dataclasses import asdict, dataclass, fields
+from itertools import islice
 
 
 # --------------------------------------------------------------------- phân tích mẫu
@@ -154,6 +155,28 @@ def info(text: str) -> SpinInfo:
     lo, hi = _lengths(tree)
     return SpinInfo(count=_count(tree), min_len=lo, max_len=hi, shortest=_extreme(tree, False),
                     longest=_extreme(tree, True))
+
+
+def expand(text: str, limit: int = 300) -> list[str]:
+    """Các cách viết của mẫu, tối đa limit cách (mẫu quá nhiều cách thì chỉ lấy phần đầu). Mẫu lỗi: trả nguyên văn."""
+    def walk(node):
+        if isinstance(node, str):
+            yield node
+        elif isinstance(node, Choice):
+            for opt in node:
+                yield from walk(opt)
+        elif not node:
+            yield ""
+        else:
+            for head in walk(node[0]):
+                for tail in walk(node[1:]):
+                    yield head + tail
+
+    try:
+        tree = parse(text or "")
+    except SpinError:
+        return [text or ""]
+    return list(islice(walk(tree), limit))
 
 
 # --------------------------------------------------------------------- mô tả, giá

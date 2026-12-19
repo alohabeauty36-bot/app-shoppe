@@ -50,6 +50,8 @@ from ..products import (
     NAME_MIN,
     PRODUCT_LINES,
     Issue,
+    NameIndex,
+    NameMatch,
     Product,
     compose_description,
     compose_dimensions,
@@ -68,6 +70,7 @@ from ..products import (
     split_dimensions,
     validate,
 )
+from ..shop_check import norm_name
 from . import theme
 
 
@@ -345,12 +348,14 @@ class ProductDialog(QDialog):
     """Thêm (product=None) hoặc sửa một sản phẩm.
 
     profiles: danh sách shop, nếu có thì mục Hình ảnh có nút xem thử 9 ảnh gắn khung.
+    existing: các sản phẩm đã có trong danh sách, để cảnh báo khi trùng tên.
     """
 
     def __init__(self, parent, product: Product | None = None, profiles: list | None = None,
-                 categories: list[str] | None = None):
+                 categories: list[str] | None = None, existing: list[Product] | None = None):
         super().__init__(parent)
         self.original = product
+        self._names = NameIndex(existing or [])
         self.profiles = profiles
         self.categories = sorted({normalize_category(c) for c in (categories or []) if c and c.strip()})
         self.result_product: Product | None = None
@@ -909,6 +914,10 @@ class ProductDialog(QDialog):
         p.product_line = self.product_line() or guess_product_line(p.name)
         return p
 
+    def same_name_products(self) -> list[NameMatch]:
+        """Sản phẩm khác trong danh sách trùng tên đang nhập (không tính chính sản phẩm đang sửa)."""
+        return self._names.find(self.name.text(), self.original.id if self.original else None)
+
     def issues(self) -> list[Issue]:
         """Lỗi/lưu ý của nội dung đang nhập (gồm cả kiểm tra riêng của hộp thoại)."""
         p = self._collect()
@@ -930,6 +939,13 @@ class ProductDialog(QDialog):
             if msgs:
                 issues = [i for i in issues if i.field != "size"]
                 issues.append(Issue("warn", " · ".join(msgs) + " (kích thước sẽ bỏ trống)", field="size"))
+        same = self.same_name_products()
+        if same:
+            m = same[0]
+            more = f" và {len(same) - 1} sản phẩm khác" if len(same) > 1 else ""
+            text = (f"Có thể trùng tên khi đăng: \"{m.wording}\" cũng là cách viết của sản phẩm ID {m.product.id}{more}"
+                    if m.wording else f"Tên này đã có trong danh sách: sản phẩm ID {m.product.id}{more}")
+            issues.append(Issue("warn", text, field="name"))
         if not p.weight_text:
             issues = [i for i in issues if i.field != "weight"]
             issues.append(Issue("error", "Chưa nhập trọng lượng 1 hộp (bắt buộc)", field="weight"))
@@ -1144,6 +1160,34 @@ class ProductDialog(QDialog):
         p = self._collect()
         ImagePreviewDialog(self, p, self.profiles or []).exec()
 
+    def _confirm_same_name(self, name: str) -> bool:
+        """Tên mới nhập trùng sản phẩm đã có: hỏi trước khi lưu. True = lưu tiếp."""
+        if self.original and norm_name(name) == norm_name(self.original.name):
+            return True            # sửa sản phẩm cũ mà không đổi tên: đã có lưu ý dưới ô Tên, không hỏi lại
+        same = self.same_name_products()
+        if not same:
+            return True
+        lines = []
+        for m in same[:5]:
+            p = m.product
+            extra = [x for x in (p.product_line, p.pack_spec, f"SKU {p.sku}" if p.sku else "") if x]
+            lines.append(f"• ID {p.id}: {p.name}" + (f" ({', '.join(extra)})" if extra else "")
+                         + (f"\n   Cách viết trùng: {m.wording}" if m.wording else ""))
+        if len(same) > 5:
+            lines.append(f"• ... và {len(same) - 5} sản phẩm khác")
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Trùng tên sản phẩm")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText("Danh sách đã có sản phẩm trùng tên này:")
+        box.setInformativeText("\n".join(lines))
+        keep = box.addButton("Vẫn lưu" if self.original else "Vẫn thêm", QMessageBox.ButtonRole.AcceptRole)
+        fix = box.addButton("Sửa tên", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(fix)
+        box.setEscapeButton(fix)
+        box.exec()
+        return box.clickedButton() is keep
+
     def _save(self) -> None:
         self._timer.stop()
         p = self._collect()
@@ -1153,6 +1197,11 @@ class ProductDialog(QDialog):
             self._revalidate()
             QMessageBox.warning(self, "Thiếu thông tin", "Hãy nhập tên sản phẩm.")
             self.name.setFocus()
+            return
+        if not self._confirm_same_name(p.name):
+            self._dirty.add("name")
+            self._go(SECTION_INDEX["basic"])
+            self.name.selectAll()
             return
         self._touched = {s.key for s in SECTIONS}
         self._revalidate()

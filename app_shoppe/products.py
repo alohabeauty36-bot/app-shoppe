@@ -30,6 +30,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
 
+from . import variants
+from .shop_check import norm_name
+
 IMAGE_EXTS = {".jpg", ".jpeg", ".png"}
 MAX_IMAGES = 9
 GALLERY_NEED = MAX_IMAGES - 1   # 8 ảnh ngoài ảnh đại diện
@@ -210,6 +213,43 @@ class Issue:
     # Ô liên quan, để giao diện đưa lỗi về đúng tab: name, description, cover, gallery,
     # weight, size, price, stock, attributes, certificate
     field: str = ""
+
+
+@dataclass
+class NameMatch:
+    product: Product
+    wording: str = ""     # cách viết giống nhau, khi chỉ trùng một phần các cách viết của mẫu {a|b}
+
+
+class NameIndex:
+    """Tra nhanh tên đã có trong danh sách sản phẩm.
+
+    So như lúc kiểm tra trùng tên trên shop: không phân biệt hoa/thường, khoảng trắng thừa, kiểu gõ dấu.
+    Tên có mẫu {a|b}: trùng khi hai sản phẩm có thể ra cùng một cách viết.
+    """
+
+    def __init__(self, products=()):
+        self._by_name: dict[str, list[Product]] = {}
+        for p in products:
+            self.add(p)
+
+    def add(self, product: Product) -> None:
+        for key in dict.fromkeys(norm_name(w) for w in variants.expand(product.name)):
+            if key:
+                self._by_name.setdefault(key, []).append(product)
+
+    def find(self, name: str, exclude_id: int | None = None) -> list[NameMatch]:
+        found: list[NameMatch] = []
+        seen: set[int] = set()
+        whole = norm_name(name)
+        for wording in variants.expand(name):
+            for p in self._by_name.get(norm_name(wording), ()):
+                if id(p) in seen or (exclude_id is not None and p.id == exclude_id):
+                    continue
+                seen.add(id(p))
+                same = norm_name(p.name) == whole
+                found.append(NameMatch(p, "" if same else re.sub(r"\s+", " ", wording).strip()))
+        return found
 
 
 @dataclass

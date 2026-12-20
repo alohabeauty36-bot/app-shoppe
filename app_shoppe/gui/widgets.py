@@ -293,7 +293,7 @@ class SideNav(QWidget):
         self._brand_end = side.count()
         self._side = side
 
-        sec = QLabel("CHỨC NĂNG")
+        sec = QLabel("Chức năng")
         sec.setObjectName("SideSection")
         side.addWidget(sec)
         self._nav = QVBoxLayout()
@@ -301,7 +301,7 @@ class SideNav(QWidget):
         side.addLayout(self._nav)
         side.addStretch(1)
 
-        sec2 = QLabel("HỆ THỐNG")
+        sec2 = QLabel("Hệ thống")
         sec2.setObjectName("SideSection")
         side.addWidget(sec2)
         self._sys = QVBoxLayout()

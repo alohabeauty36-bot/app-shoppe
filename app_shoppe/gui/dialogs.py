@@ -31,6 +31,7 @@ from .. import notify
 from ..browser import CHANNEL_LABELS
 from ..db import DEFAULT_START_URL, Database, Profile
 from ..proxy import ProxyCheckResult, ProxyFormatError, check_proxy, parse_proxy
+from . import theme
 from .widgets import lock_managed, managed_note
 
 PROXY_HINT = "1.2.3.4:8080:user:pass  hoặc  http://user:pass@1.2.3.4:8080  hoặc  socks5://1.2.3.4:1080"
@@ -100,6 +101,7 @@ class ProfileDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("Lưu")
+        theme.mark_primary(buttons.button(QDialogButtonBox.StandardButton.Save))
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Hủy")
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
@@ -249,6 +251,7 @@ class SettingsDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("Lưu")
+        theme.mark_primary(buttons.button(QDialogButtonBox.StandardButton.Save))
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Hủy")
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
@@ -261,6 +264,7 @@ class SettingsDialog(QDialog):
         self.tabs = QTabWidget()
         self.tabs.addTab(general, "Chung")
         self.tabs.addTab(self._build_telegram(), "Telegram")
+        self.tabs.addTab(self._tg_events_page, "Loại tin báo")
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.tabs)
@@ -283,6 +287,7 @@ class SettingsDialog(QDialog):
             "một dãy <b>token</b> (dạng <code>123456789:AAH...</code>): chép vào ô Bot token.<br>"
             "2. Mở bot vừa tạo, bấm <b>Start</b> (muốn báo vào nhóm: thêm bot vào nhóm rồi nhắn 1 tin trong nhóm).<br>"
             "3. Bấm <b>Lấy Chat ID</b>, rồi <b>Gửi thử</b>. Thấy tin trên Telegram là xong, bấm Lưu.")
+        guide.setObjectName("InfoBox")
         guide.setWordWrap(True)
         guide.setTextFormat(Qt.TextFormat.RichText)
         guide.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -346,11 +351,14 @@ class SettingsDialog(QDialog):
         form.addRow("Bot token", token_row)
         form.addRow("Chat ID", chat_row)
         form.addRow("Proxy gửi tin", self.tg_proxy)
-        events = QVBoxLayout()
+        self._tg_events_page = QWidget()
+        events = QVBoxLayout(self._tg_events_page)
+        events.setSpacing(12)
+        events.addWidget(QLabel("App gửi tin vào Telegram khi:"))
         for w in (self.tg_on_batch, self.tg_on_problem, self.tg_on_health):
             events.addWidget(w)
         events.addLayout(daily_row)
-        form.addRow("Báo khi", events)
+        events.addStretch(1)
         lay = QVBoxLayout(page)
         lay.addWidget(guide)
         lay.addLayout(form)

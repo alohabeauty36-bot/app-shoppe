@@ -237,7 +237,7 @@ Mỗi sản phẩm lưu một **Ngành hàng** (vd `Thực phẩm và đồ uố
 
 ### Đăng theo nhịp (từ 0.13.0)
 
-Trong cửa sổ **Đăng sản phẩm lên shop**, thẻ **Đăng theo nhịp** (mặc định bật):
+Trong cửa sổ **Đăng sản phẩm lên shop** (chia 4 tab: Chọn shop, Tùy chọn, Nhịp đăng, Nội dung theo shop), tab **Nhịp đăng** (mặc định bật):
 
 | Ô | Ý nghĩa | Mặc định |
 |---|---|---|
@@ -281,6 +281,7 @@ Tab **Theo dõi đăng** cho thấy mọi lượt đăng và **từng bước** 
 | ✖ Lỗi | Không tìm thấy ô, Shopee không nhận giá trị, chưa đăng nhập, tab bị đóng... |
 
 - Chọn một bước để xem chi tiết, **cách xử lý** và **ảnh chụp tab Shopee**: ô app đã điền có viền **đỏ**, các ô khác cũng khớp có viền **cam**.
+- Khung bên phải có hai tab: **Chi tiết bước** (lỗi, cách xử lý) và **Ảnh chụp** tab Shopee lúc đó.
 - Cột "Cần xử lý" đếm số bước lỗi/cần kiểm tra. Mục "Theo dõi đăng" ở cột trái hiện số lượt cần bạn xem. Tích "Chỉ hiện lượt có lỗi / cần xử lý" để lọc.
 - Khi bật "Tự bấm nút Lưu", app **không** tự bấm nếu lượt đó còn bước cần kiểm tra hoặc lỗi.
 - **Xem tab** (hoặc nhấp đúp) để chuyển tới tab Shopee của lượt đó. **Đăng lại** tạo lượt mới sau khi bạn đã xử lý lỗi (vd đã đăng nhập).

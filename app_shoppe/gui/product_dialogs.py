@@ -35,6 +35,7 @@ from ..db import Database, Profile
 from ..products import Product, has_errors, parse_int, validate
 from ..remote_config import LOCKED_TIP
 from ..shopee_poster import PostOptions
+from . import theme
 from .posting import variation_from_settings
 from .product_editor import ProductDialog  # noqa: F401  (Thêm/Sửa sản phẩm, chia mục)
 from .widgets import lock_managed, managed_note
@@ -43,6 +44,7 @@ from .widgets import lock_managed, managed_note
 def _buttons(dialog, ok_text="Lưu") -> QDialogButtonBox:
     b = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
     b.button(QDialogButtonBox.StandardButton.Ok).setText(ok_text)
+    theme.mark_primary(b.button(QDialogButtonBox.StandardButton.Ok))
     b.button(QDialogButtonBox.StandardButton.Cancel).setText("Hủy")
     b.rejected.connect(dialog.reject)
     return b
@@ -61,12 +63,15 @@ class PostDialog(QDialog):
         self.profiles = profiles
         self._preview = preview   # (product_ids, profile_ids, PaceConfig, skip_saved) -> list[datetime]
         self.setWindowTitle("Đăng sản phẩm lên shop")
-        self.resize(800, 760)
+        self.resize(820, 600)
 
-        info = QLabel(f"Sẽ đăng <b>{len(products)}</b> sản phẩm. Chọn các shop cần đăng:")
+        info = QLabel(f"Đăng {len(products)} sản phẩm")
+        info.setObjectName("PageTitle")
 
         self.table = QTableWidget(len(profiles), 5)
         self.table.setHorizontalHeaderLabels(["", "Tên shop", "Nhóm", "Trình duyệt", "Đã có trên shop"])
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.table.setShowGrid(False)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
@@ -86,7 +91,6 @@ class PostDialog(QDialog):
             self.table.setItem(row, 4, QTableWidgetItem(f"{done}/{len(products)}" if done else ""))
         self.table.resizeColumnsToContents()
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.setMinimumHeight(150)
 
         self.group_combo = QComboBox()
         self.group_combo.addItems(sorted({p.group_name for p in profiles if p.group_name}))
@@ -165,16 +169,21 @@ class PostDialog(QDialog):
         opt_lay.addLayout(form)
         opt_lay.addWidget(note)
         opt_lay.addStretch(1)
+        shop_page = QWidget()
+        shop_lay = QVBoxLayout(shop_page)
+        shop_lay.addLayout(quick)
+        shop_lay.addWidget(self.table, 1)
         self.option_tabs = QTabWidget()
+        self.option_tabs.addTab(shop_page, "Chọn shop")
         self.option_tabs.addTab(opt_page, "Tùy chọn")
-        self.option_tabs.addTab(pace_box, "Đăng theo nhịp")
+        self.option_tabs.addTab(pace_box, "Nhịp đăng")
         self.option_tabs.addTab(var_box, "Nội dung theo shop")
 
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(10)
         layout.addWidget(info)
-        layout.addLayout(quick)
-        layout.addWidget(self.table, 1)
-        layout.addWidget(self.option_tabs)
+        layout.addWidget(self.option_tabs, 1)
         layout.addWidget(self._lock_managed())
         layout.addWidget(self.estimate)
         layout.addWidget(buttons)
@@ -348,7 +357,15 @@ class PostDialog(QDialog):
         return [self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in range(self.table.rowCount())
                 if self.table.item(r, 0).checkState() == Qt.CheckState.Checked]
 
+    def _show_tab(self, title: str) -> None:
+        """Mở tab có chỗ cần sửa."""
+        for i in range(self.option_tabs.count()):
+            if self.option_tabs.tabText(i).startswith(title):
+                self.option_tabs.setCurrentIndex(i)
+
     def _update_estimate(self) -> None:
+        chosen = len(self.checked_ids())
+        self.option_tabs.setTabText(0, f"Chọn shop ({chosen})" if chosen else "Chọn shop")
         if not self.pace_box.isChecked():
             self.estimate.setText("Tắt: các lượt chạy ngay cùng lúc (mỗi shop tối đa số tab ở trên).")
             return
@@ -385,6 +402,7 @@ class PostDialog(QDialog):
     def _ok(self) -> None:
         ids = self.checked_ids()
         if not ids:
+            self._show_tab("Chọn shop")
             QMessageBox.warning(self, "Chưa chọn shop", "Hãy tích chọn ít nhất một shop.")
             return
         price = parse_int(self.default_price.text())
@@ -398,6 +416,7 @@ class PostDialog(QDialog):
         self.db.set_setting("post_check_existing", "1" if self.check_existing.isChecked() else "0")
         pace = self.pace_config() if self.pace_box.isChecked() else None
         if pace is not None and pace.problem():
+            self._show_tab("Nhịp đăng")
             QMessageBox.warning(self, "Đăng theo nhịp", pace.problem())
             return
         self.db.set_setting("post_pace", "1" if pace else "0")

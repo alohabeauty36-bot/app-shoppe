@@ -60,6 +60,7 @@ Trang quản trị (repo `api_products`, mục **Cài đặt app**) đổi đư�
 - Mục **bắt buộc** bị mờ trong app và áp cho cả lượt đăng đã xếp lịch. Mục **đặt sẵn** đổi theo mỗi khi người bán đổi, khách vẫn chỉnh lại được.
 - Phần sửa cách điền form đè lên `data/shopee_form.json`, không ghi vào file đó.
 - Chế độ nội bộ (không có `API_URL`) không dùng phần này.
+- Trang quản trị có **Nhật ký**: khách nào gọi API nào, gặp lỗi gì. Lượt gọi không tới được máy chủ (mất mạng, hosting lỗi) thì app báo lại khi có mạng, chỉ gồm tên API, loại lỗi và thời gian.
 
 **Chạy thử không cần máy chủ thật:** bấm đúp **`CHAY_THU.bat`**: app mở cùng máy chủ giả lập, đóng app là dừng. Tạo tài khoản quản trị của riêng bạn để chạy thử: `.runtime\venv\Scripts\python.exe tools\mock_api.py --add-admin ten@gmail.com` (hỏi mật khẩu, chỉ lưu dạng băm trong `data`). Muốn chạy máy chủ riêng: mở cmd trong thư mục app, chạy `.runtime\venv\Scripts\python.exe tools\mock_api.py`. Mở cmd thứ hai: `set APP_SHOPPE_API=http://127.0.0.1:8787/v1` rồi `RUN.bat`. Tài khoản mẫu `thuong`, `vip`, `hethan`, `khoa`, mật khẩu `demo1234`. Ảnh và video mẫu là file giả, đừng đăng lên shop thật.
 

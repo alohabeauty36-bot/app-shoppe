@@ -14,6 +14,7 @@ Muốn xem API trả gì trong thực tế: chạy `python tools/mock_api.py`. �
 | 4 | `GET /products` | Khách bấm Đồng bộ kho | Có |
 | 5 | `GET /products/{id}/media` | Mỗi lượt đăng, và khi xem thử ảnh | Có |
 | 6 | `GET /app/latest` | Kiểm tra bản mới của file .exe | Khi bắt đầu giao bản .exe |
+| 7 | `POST /app/errors` | App báo lại lượt gọi không tới được máy chủ | Không |
 
 Làm theo thứ tự 1, 2, 3 là đã có trang đăng nhập chạy thật. 4 và 5 là kho sản phẩm. 6 làm sau cùng.
 
@@ -287,6 +288,20 @@ Không cần token.
 ```
 
 File zip lấy từ mục Release trên GitHub (`AppShoppe-windows.zip`) rồi đưa lên chỗ khách tải được. Lấy `sha256` trên Windows bằng lệnh `certutil -hashfile AppShoppe-windows.zip SHA256`. App so mã này trước khi cài, sai thì không cài.
+
+## 7. Báo lỗi gọi API: `POST /app/errors`
+
+Có từ app 0.19.0. Khi mất mạng, hết thời gian chờ hoặc hosting trả trang lỗi, máy chủ không biết lượt gọi đó. App nhớ lại (tối đa 50 lượt, không lưu ra file) và gửi khi nối được máy chủ. Trả `204`. Máy chủ không có API này thì app bỏ qua.
+
+```json
+{"errors": [{"ago": 600, "method": "GET", "path": "/products", "code": "OFFLINE", "status": 0, "message": "ConnectTimeout", "ms": 8000}]}
+```
+
+| Trường | Ghi chú |
+|---|---|
+| `ago` | Cách đây bao nhiêu giây. Không gửi giờ của máy khách vì đồng hồ có thể sai |
+| `code` | `OFFLINE`: không nối được. `HTTP_508`...: hosting trả lỗi không đúng định dạng ở đầu tài liệu. `BAD_RESPONSE`: trả lời không phải JSON |
+| `message` | Tên loại lỗi kỹ thuật. Không gửi mật khẩu, token hay nội dung của khách |
 
 ## Gợi ý bảng dữ liệu
 

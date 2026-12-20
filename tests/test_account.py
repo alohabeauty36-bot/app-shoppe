@@ -174,3 +174,56 @@ def test_admin_account(tmp_path):
     assert code_of(acc.ApiClient(url, c.token).me).code == "TOKEN_INVALID"
     server.shutdown()
     server.server_close()
+
+
+def test_failed_calls_are_reported_when_back_online(tmp_path):
+    """Mất mạng, hosting trả trang lỗi: nhớ lại rồi báo cho người bán. Lỗi máy chủ đã biết thì không báo."""
+    import http.server
+    import threading
+
+    class Hosting(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(508)
+            self.end_headers()
+            self.wfile.write(b"<html>Resource Limit Is Reached</html>")
+
+        def log_message(self, *a):
+            pass
+
+    broken = http.server.HTTPServer(("127.0.0.1", 0), Hosting)
+    threading.Thread(target=broken.serve_forever, daemon=True).start()
+    server, url = mock_api.start_background()
+    try:
+        client = acc.ApiClient(url)
+        client.login("vip", "demo1234", "may-1")
+        for base, code in ((f"http://127.0.0.1:{broken.server_port}", "HTTP_508"), ("http://127.0.0.1:9", "OFFLINE")):
+            client.base_url = base
+            with pytest.raises(acc.ApiError) as e:
+                client.me()
+            assert e.value.temporary, code
+        client.report_failures()                        # vẫn đang mất mạng: giữ lại
+        assert client.has_failures()
+        client.base_url = url
+        with pytest.raises(acc.ApiError):
+            client.request("GET", "/products/khong-co/media")     # máy chủ đã trả lời: không tính
+        client.report_failures()
+        sent = server.state["reported"]
+        assert [r["code"] for r in sent] == ["HTTP_508", "OFFLINE"]
+        assert sent[0]["status"] == 508 and sent[0]["path"] == "/me" and 0 <= sent[0]["ago"] < 60
+        assert client.token not in str(sent) and not client.has_failures()
+    finally:
+        broken.shutdown()
+        server.shutdown()
+
+
+def test_old_server_without_report_api_is_fine(monkeypatch):
+    client = acc.ApiClient("http://127.0.0.1:9/v1", "t")
+    with pytest.raises(acc.ApiError):
+        client.me()
+
+    def not_found(*_a, **_k):
+        raise acc.ApiError("NOT_FOUND")
+
+    monkeypatch.setattr(client, "request", not_found)
+    client.report_failures()
+    assert not client.has_failures()

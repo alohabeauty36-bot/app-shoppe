@@ -59,12 +59,12 @@ if errorlevel 1 goto fail
 copy /y "requirements.txt" "%STAMP%" >nul
 
 :check_libs
-"%PY%" -c "import PySide6.QtWidgets, playwright, requests, openpyxl, PIL" >nul 2>&1
+"%PY%" -c "import PySide6.QtWidgets, playwright, requests, openpyxl, PIL, cryptography" >nul 2>&1
 if not errorlevel 1 goto ready
 echo Thu vien bi loi, dang cai lai...
 "%UV%" pip install --python "%PY%" --reinstall -r requirements.txt
 if errorlevel 1 goto fail
-"%PY%" -c "import PySide6.QtWidgets, playwright, requests, openpyxl, PIL"
+"%PY%" -c "import PySide6.QtWidgets, playwright, requests, openpyxl, PIL, cryptography"
 if errorlevel 1 goto fail
 copy /y "requirements.txt" "%STAMP%" >nul
 

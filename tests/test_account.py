@@ -166,12 +166,12 @@ def test_admin_account(tmp_path):
     server.server_close()
     # mở lại: phiên cũ còn dùng được; đổi mật khẩu thì hết
     server, url = mock_api.start_background(own_path=path)
-    assert acc.ApiClient(url, c.token).me().username == "chu@example.com"
+    assert acc.ApiClient(url, c.token, key=c.key).me().username == "chu@example.com"
     server.shutdown()
     server.server_close()
     mock_api.add_admin("chu@example.com", "mat-khau-moi", path)
     server, url = mock_api.start_background(own_path=path)
-    assert code_of(acc.ApiClient(url, c.token).me).code == "TOKEN_INVALID"
+    assert code_of(acc.ApiClient(url, c.token, key=c.key).me).code == "TOKEN_INVALID"
     server.shutdown()
     server.server_close()
 

@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.19.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.20.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -70,6 +70,14 @@ Trang quản trị (repo `api_products`, mục **Cài đặt app**) đổi đư�
 3. Chuyển repo sang riêng tư. Sau đó nút Cập nhật của bản chạy bằng RUN.bat không dùng được nữa, cập nhật bằng `git pull`.
 
 Giới hạn cần biết: app Python đóng gói .exe vẫn có thể bị người rành kỹ thuật sửa. Thứ chặn được thật là máy chủ, nên máy chủ chỉ gửi đúng số ảnh, video, nội dung của từng gói.
+
+### Bảo vệ kết nối tới máy chủ (từ 0.20.0)
+
+- Mỗi máy tự tạo một **khóa riêng** và ký từng lượt gọi máy chủ. Lấy được phiên đăng nhập hoặc chép lại gói tin thì cũng không gọi được từ máy khác.
+- Khóa được mã hóa theo tài khoản Windows, không gửi đi đâu. Chép thư mục `data` sang máy khác hoặc cài lại Windows thì khách đăng nhập lại.
+- Giờ máy tính bị sai thì app tự tính theo giờ máy chủ.
+- Lên bản này, khách đang đăng nhập phải đăng nhập lại một lần. Máy chủ và app phải cùng lên: app cũ hơn 0.20.0 được máy chủ mới yêu cầu cập nhật.
+- Chế độ nội bộ (không có `API_URL`) không dùng phần này.
 
 ## Tính năng bản 1
 
@@ -393,6 +401,7 @@ app_shoppe/
   config.py         địa chỉ máy chủ tài khoản (trống = chế độ nội bộ)
   remote_config.py  cài đặt người bán đặt từ trang quản trị: kiểm tra, áp vào máy, khóa mục bắt buộc
   account.py        tài khoản: gọi API, gói Thường / VIP, nhớ phiên, dùng tạm khi mất mạng
+  device_key.py     khóa riêng của máy, ký từng lượt gọi máy chủ
   library.py        Kho sản phẩm: đồng bộ, tải ảnh / video từ Google Drive, bộ nhớ tạm
   learn.py          học cách điền form từ file ghi thao tác của extension
   products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước/ngành hàng, kiểm tra

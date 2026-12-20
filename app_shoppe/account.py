@@ -15,10 +15,12 @@ import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlencode
 
 import requests
 
 from . import __version__, secret
+from .device_key import DeviceKey
 
 log = logging.getLogger(__name__)
 
@@ -35,7 +37,9 @@ CLOCK_SLACK = timedelta(minutes=10)
 
 # Mã lỗi làm mất quyền dùng app (khác với lỗi mạng / lỗi máy chủ tạm thời)
 BLOCKING_CODES = {"TOKEN_INVALID", "ACCOUNT_LOCKED", "ACCOUNT_EXPIRED", "DEVICE_LIMIT", "APP_OUTDATED",
-                  "INVALID_CREDENTIALS"}
+                  "INVALID_CREDENTIALS", "SIGNATURE_INVALID"}
+# Không gọi được nhưng không phải mất quyền: dùng tạm như khi mất mạng
+TEMPORARY_CODES = {"IP_BLOCKED", "CLOCK_SKEW", "REQUEST_REPLAYED"}
 MESSAGES = {
     "INVALID_CREDENTIALS": "Sai tên đăng nhập hoặc mật khẩu.",
     "TOKEN_INVALID": "Phiên đăng nhập đã hết hiệu lực. Hãy đăng nhập lại.",
@@ -43,6 +47,7 @@ MESSAGES = {
     "ACCOUNT_EXPIRED": "Tài khoản đã hết hạn. Liên hệ người bán phần mềm để gia hạn.",
     "DEVICE_LIMIT": "Tài khoản đã dùng đủ số máy cho phép. Liên hệ người bán để đổi máy.",
     "APP_OUTDATED": "Bản phần mềm này đã cũ. Hãy cài bản mới để tiếp tục.",
+    "SIGNATURE_INVALID": "Máy này chưa được xác nhận. Hãy đăng nhập lại.",
     "RATE_LIMITED": "Thử quá nhiều lần. Chờ vài phút rồi thử lại.",
     "PLAN_REQUIRED": "Chức năng này cần gói VIP.",
     "NOT_FOUND": "Không tìm thấy dữ liệu trên máy chủ.",
@@ -209,21 +214,40 @@ def short_device_id(value: str) -> str:
 
 # ====================================================================== gọi API
 class ApiClient:
-    def __init__(self, base_url: str, token: str = "", session: requests.Session | None = None):
+    def __init__(self, base_url: str, token: str = "", session: requests.Session | None = None,
+                 key: DeviceKey | None = None):
         self.base_url = base_url.rstrip("/")
         self.token = token
+        self.key = key or DeviceKey()       # khóa ký; không truyền thì chỉ dùng được cho phiên đăng nhập bằng client này
+        self._clock_offset = 0.0            # chênh lệch với giờ máy chủ, khi đồng hồ máy khách sai
         self.config: dict | None = None     # phần "config" máy chủ trả gần nhất (remote_config.py)
         self._failures: deque[dict] = deque(maxlen=50)  # lượt gọi không tới được máy chủ, báo lại khi có mạng
         self._session = session
 
     def request(self, method: str, path: str, body: dict | None = None, params: dict | None = None,
                 auth: bool = True) -> dict:
+        try:
+            return self._request(method, path, body, params, auth)
+        except ApiError as exc:
+            # Đồng hồ máy khách sai thì đã chỉnh theo giờ máy chủ; gói tin bị mạng gửi lặp thì ký lại. Thử thêm một lần
+            if exc.code in ("CLOCK_SKEW", "REQUEST_REPLAYED"):
+                return self._request(method, path, body, params, auth)
+            raise
+
+    def _request(self, method: str, path: str, body: dict | None, params: dict | None, auth: bool) -> dict:
         headers = {"Accept": "application/json", "User-Agent": f"AppShoppe/{__version__}",
                    "X-App-Version": __version__}
         if auth:
             if not self.token:
                 raise ApiError("TOKEN_INVALID")
             headers["Authorization"] = f"Bearer {self.token}"
+        # Tự ghép địa chỉ và nội dung để phần ký đúng từng byte với phần gửi đi
+        query = urlencode(params) if params else ""
+        raw = b"" if body is None else json.dumps(body, ensure_ascii=False).encode()
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        headers.update(self.key.headers(method, path, query, raw, self._clock_offset))
+        url = self.base_url + path + (f"?{query}" if query else "")
         send = (self._session or requests).request
         started = time.monotonic()
 
@@ -233,7 +257,8 @@ class ApiClient:
                                    "ms": int((time.monotonic() - started) * 1000)})
 
         try:
-            resp = send(method, self.base_url + path, json=body, params=params, headers=headers, timeout=TIMEOUT)
+            # Không đi theo chuyển hướng: mật khẩu, mã phiên không được gửi sang địa chỉ khác
+            resp = send(method, url, data=raw or None, headers=headers, timeout=TIMEOUT, allow_redirects=False)
         except requests.RequestException as exc:
             log.warning("API %s %s: %s", method, path, exc.__class__.__name__)
             failed("OFFLINE", exc.__class__.__name__)
@@ -250,7 +275,11 @@ class ApiClient:
                 # Hosting trả trang lỗi trước khi tới phần mềm máy chủ, nên máy chủ không biết lượt này
                 log.warning("API %s %s: HTTP %s không phải của máy chủ", method, path, resp.status_code)
                 failed(f"HTTP_{resp.status_code}", status=resp.status_code)
-            raise self._error(resp.status_code, data)
+            error = self._error(resp.status_code, data)
+            if error.code == "CLOCK_SKEW":
+                server = data["error"].get("server_time")
+                self._clock_offset = server - time.time() if isinstance(server, int) else 0.0
+            raise error
         if not isinstance(data, dict):
             failed("BAD_RESPONSE", "Trả lời không phải JSON", resp.status_code)
             raise ApiError("BAD_RESPONSE", "Máy chủ trả dữ liệu không đúng định dạng.", temporary=True)
@@ -267,13 +296,14 @@ class ApiClient:
                             or f"Máy chủ đang lỗi ({status}). Thử lại sau ít phút.", temporary=True)
         code = code or _STATUS_CODES.get(status, f"HTTP_{status}")
         message = str(err.get("message") or "") or MESSAGES.get(code, f"Máy chủ từ chối yêu cầu ({status}).")
-        return ApiError(code, message, url=str(err.get("url") or ""))
+        return ApiError(code, message, temporary=code in TEMPORARY_CODES, url=str(err.get("url") or ""))
 
     # ---------------------------------------------------------------- tài khoản
     def login(self, username: str, password: str, device: str) -> Account:
         data = self.request("POST", "/auth/login", auth=False, body={
             "username": username, "password": password, "device_id": device,
-            "device_name": platform.node()[:60], "app_version": __version__})
+            "device_name": platform.node()[:60], "app_version": __version__,
+            "public_key": self.key.public})
         token = data.get("token")
         if not isinstance(token, str) or not token:
             raise ApiError("BAD_RESPONSE", "Máy chủ không trả mã phiên đăng nhập (token).", temporary=True)

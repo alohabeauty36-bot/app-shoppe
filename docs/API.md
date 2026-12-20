@@ -2,6 +2,8 @@
 
 Tài liệu này mô tả các API mà App Shoppe gọi. Bạn viết máy chủ trả đúng như dưới đây là app chạy được.
 
+Đã có sẵn máy chủ viết bằng Laravel + MySQL trong thư mục [server](../server/README.md), kèm trang quản trị và cách cài lên hosting.
+
 Muốn xem API trả gì trong thực tế: chạy `python tools/mock_api.py`. Đó là máy chủ giả lập theo đúng tài liệu này, có sẵn tài khoản và sản phẩm mẫu.
 
 ## Cần viết những gì

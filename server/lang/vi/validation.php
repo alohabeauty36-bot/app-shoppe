@@ -1,0 +1,46 @@
+<?php
+
+return [
+    'required' => 'Thiếu :attribute.',
+    'required_with' => 'Thiếu :attribute.',
+    'string' => ':Attribute phải là chữ.',
+    'integer' => ':Attribute phải là số nguyên.',
+    'boolean' => ':Attribute phải là có hoặc không.',
+    'array' => ':Attribute không đúng định dạng.',
+    'list' => ':Attribute không đúng định dạng.',
+    'date' => ':Attribute không phải ngày hợp lệ.',
+    'in' => ':Attribute không hợp lệ.',
+    'exists' => ':Attribute không có trong hệ thống.',
+    'unique' => ':Attribute đã có, hãy dùng tên khác.',
+    'regex' => ':Attribute không đúng định dạng.',
+    'url' => ':Attribute phải là link https.',
+    'min' => ['numeric' => ':Attribute phải từ :min trở lên.', 'string' => ':Attribute phải có ít nhất :min ký tự.',
+        'array' => 'Cần ít nhất :min :attribute.'],
+    'max' => ['numeric' => ':Attribute tối đa là :max.', 'string' => ':Attribute dài quá :max ký tự.',
+        'array' => 'Tối đa :max :attribute.'],
+
+    'custom' => [
+        'username' => ['regex' => 'Tên đăng nhập chỉ gồm chữ không dấu, số và các ký tự . _ - @ +'],
+        'id' => ['regex' => 'Mã chỉ gồm chữ không dấu, số và các ký tự . _ -'],
+        'weight' => ['regex' => 'Trọng lượng phải có dạng 100 g hoặc 0,5 kg.'],
+        'size' => ['regex' => 'Kích thước phải có dạng rộng x dài x cao, ví dụ 10 x 15 x 5.'],
+        'app_sha256' => ['regex' => 'Mã SHA256 phải đủ 64 ký tự gồm số và chữ từ a đến f.'],
+        'app_version' => ['regex' => 'Số phiên bản phải có dạng 0.19.0.'],
+        'min_version' => ['regex' => 'Số phiên bản phải có dạng 0.19.0.'],
+    ],
+
+    'attributes' => [
+        'username' => 'tên đăng nhập', 'password' => 'mật khẩu', 'device_id' => 'mã máy',
+        'device_name' => 'tên máy', 'full_name' => 'họ tên', 'plan' => 'gói', 'max_shops' => 'số shop',
+        'max_devices' => 'số máy', 'expires_at' => 'ngày hết hạn', 'locked' => 'trạng thái khóa', 'note' => 'ghi chú',
+        'months' => 'số tháng', 'id' => 'mã', 'name' => 'tên', 'batch_id' => 'đợt nội dung', 'weight' => 'trọng lượng',
+        'size' => 'kích thước', 'price' => 'giá', 'stock' => 'kho hàng', 'sku' => 'SKU', 'brand' => 'thương hiệu',
+        'origin' => 'xuất xứ', 'ingredients' => 'thành phần', 'pack_spec' => 'quy cách', 'shelf_life' => 'hạn sử dụng',
+        'maker_name' => 'tên tổ chức sản xuất', 'maker_address' => 'địa chỉ tổ chức sản xuất',
+        'product_line' => 'dòng sản phẩm', 'category' => 'ngành hàng', 'drive_folder' => 'thư mục Google Drive',
+        'contents' => 'bộ tên và mô tả', 'contents.*.name' => 'tên sản phẩm', 'contents.*.description' => 'mô tả',
+        'covers' => 'ảnh đại diện', 'images' => 'ảnh sản phẩm', 'videos' => 'video', 'contact' => 'liên hệ',
+        'app_version' => 'số phiên bản', 'app_url' => 'link tải', 'app_sha256' => 'mã SHA256',
+        'app_notes' => 'nội dung bản mới', 'min_version' => 'phiên bản tối thiểu',
+    ],
+];

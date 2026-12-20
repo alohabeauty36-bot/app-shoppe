@@ -1,0 +1,12 @@
+/vendor/
+/.env
+/bootstrap/cache/*
+!/bootstrap/cache/.gitignore
+/storage/app/*
+/storage/logs/*
+!/storage/framework/cache/data/
+/storage/framework/cache/data/*
+/storage/framework/views/*
+!.gitkeep
+.phpunit.result.cache
+/may-chu-app-shoppe.zip

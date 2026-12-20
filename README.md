@@ -35,7 +35,7 @@ Lần đầu mở app trên Windows, app hỏi một lần có tạo **biểu t�
 
 ## Bản thương mại: đăng nhập, gói Thường / VIP, kho sản phẩm (từ 0.18.0)
 
-Chức năng này **mặc định tắt**: dòng `API_URL` trong `app_shoppe/config.py` để trống thì app chạy như trước, không hỏi đăng nhập. Điền địa chỉ máy chủ của bạn vào thì app bắt đăng nhập. Các API máy chủ cần có: xem [docs/API.md](docs/API.md).
+Chức năng này **mặc định tắt**: dòng `API_URL` trong `app_shoppe/config.py` để trống thì app chạy như trước, không hỏi đăng nhập. Điền địa chỉ máy chủ của bạn vào thì app bắt đăng nhập. Các API máy chủ cần có: xem [docs/API.md](docs/API.md). Máy chủ viết sẵn (Laravel + MySQL, có trang quản trị) và cách cài lên hosting: xem [server/README.md](server/README.md).
 
 | | Gói Thường | Gói VIP |
 |---|---|---|
@@ -407,6 +407,7 @@ app_shoppe/
   gui/library_dialogs.py cửa sổ xem sản phẩm từ kho
 docs/API.md         tài liệu API cho máy chủ
 tools/mock_api.py   máy chủ giả lập để chạy thử
+server/             máy chủ thật: API và trang quản trị (Laravel 13, MySQL)
 chrome-extension/   extension Chrome ghi thao tác (Manifest V3)
 tests/              pytest
 ```

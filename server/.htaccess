@@ -1,0 +1,10 @@
+# Dùng khi hosting không cho trỏ tên miền vào thư mục public: mọi yêu cầu được chuyển vào public,
+# các file khác (.env, mã nguồn) không mở được từ bên ngoài.
+<FilesMatch "^\.|\.(json|lock|xml|md)$|^artisan$">
+    Require all denied
+</FilesMatch>
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>

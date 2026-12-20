@@ -17,6 +17,12 @@ App Windows (Python 3.12, PySide6, Playwright) quản lý nhiều shop Shopee, m
 - Có địa chỉ: phải đăng nhập, áp giới hạn theo gói, có Kho sản phẩm. API theo `docs/API.md`; đổi hợp đồng API thì sửa cả tài liệu và `tools/mock_api.py`.
 - Giới hạn gói đọc từ `account.Limits`, không viết cứng số trong giao diện.
 
+## Máy chủ (`server/`)
+
+- Laravel 13, PHP 8.3, MySQL, chạy được trên hosting chia sẻ: không dùng queue, Redis, cookie, phiên Laravel.
+- Trả đúng `docs/API.md`; đổi hợp đồng thì sửa cả `server/`, tài liệu và `tools/mock_api.py`.
+- Đổi bảng: thêm migration mới, không sửa migration cũ. Test: `cd server && vendor/bin/phpunit` (cần database `shoppe_test`).
+
 ## Quy tắc đăng
 
 - Trước khi đăng phải kiểm tra shop đã có sản phẩm cùng tên chưa; có rồi thì không đăng.

@@ -1,0 +1,61 @@
+name: Máy chủ API
+
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", ".github/workflows/server.yml"]
+  pull_request:
+    paths: ["server/**", ".github/workflows/server.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - {php: "8.3", db: "mysql:8.0"}
+          - {php: "8.4", db: "mariadb:10.6"}
+    services:
+      db:
+        image: ${{ matrix.db }}
+        env:
+          MYSQL_DATABASE: shoppe_test
+          MYSQL_ROOT_PASSWORD: root
+        ports: ["3306:3306"]
+    defaults:
+      run:
+        working-directory: server
+    env:
+      DB_HOST: 127.0.0.1
+      DB_USERNAME: root
+      DB_PASSWORD: root
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+      - run: composer install --no-interaction --no-progress
+      - name: Chờ database
+        run: for i in $(seq 60); do php -r 'new PDO("mysql:host=127.0.0.1;dbname=shoppe_test","root","root");' 2>/dev/null && exit 0; sleep 2; done; exit 1
+      - run: vendor/bin/phpunit
+      - run: composer audit
+
+  zip:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+      - run: server/dong-goi.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: may-chu-app-shoppe
+          path: server/may-chu-app-shoppe.zip

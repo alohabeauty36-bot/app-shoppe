@@ -32,12 +32,14 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))     # dùng chung app_shoppe/device_key.py
 
 PASSWORD = "demo1234"
 PLANS = {
@@ -117,7 +119,9 @@ def default_state() -> dict:
             "hethan": account(3, "Lê Hết Hạn", "standard", -3),
             "khoa": account(4, "Phạm Bị Khóa", "vip", 90, locked=True),
         },
-        "tokens": {},       # token -> (tên đăng nhập, mã máy)
+        "tokens": {},       # token -> (tên đăng nhập, mã máy, khóa công khai của máy)
+        "nonces": set(),
+        "clock": time.time,
         "products": [
             product("tra-hoa-cuc", "Trà", ["Trà hoa cúc Mộc Tâm hộp 30 gói",
                                            "Trà thảo mộc hoa cúc cỏ ngọt Mộc Tâm 30 túi lọc",
@@ -189,12 +193,34 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def account(self) -> dict | None:
+    def signed(self, public: str, raw: bytes = b"") -> bool:
+        """Kiểm tra chữ ký như máy chủ thật (docs/API.md, mục Bảo mật)."""
+        from app_shoppe import device_key
+
+        url, h = urlparse(self.path), self.headers
+        when, nonce = h.get("X-Timestamp", ""), h.get("X-Nonce", "")
+        if not h.get("X-Signature") or not public:
+            self.fail(426, "APP_OUTDATED", "Bản app này chưa có lớp bảo mật mới. Hãy cài bản mới rồi đăng nhập lại.")
+        elif not when.isdigit() or abs(self.state["clock"]() - int(when)) > 300:
+            self.fail(401, "CLOCK_SKEW", "Đồng hồ máy tính đang sai giờ.", server_time=int(self.state["clock"]()))
+        elif not device_key.verify(public, h["X-Signature"], device_key.message(
+                self.command, url.path.removeprefix("/v1"), url.query, when, nonce, raw)):
+            self.fail(401, "SIGNATURE_INVALID", "Máy này chưa được xác nhận. Hãy đăng nhập lại.")
+        elif nonce in self.state["nonces"]:
+            self.fail(401, "REQUEST_REPLAYED", "Lượt gọi này đã được dùng. Hãy thử lại.")
+        else:
+            self.state["nonces"].add(nonce)
+            return True
+        return False
+
+    def account(self, raw: bytes = b"") -> dict | None:
         token = self.headers.get("Authorization", "").removeprefix("Bearer ")
-        name = self.state["tokens"].get(token_key(token), ("",))[0]
+        name, _device, public = (*self.state["tokens"].get(token_key(token), ()), "", "", "")[:3]
         acc = self.state["accounts"].get(name)
         if acc is None:
             self.fail(401, "TOKEN_INVALID")
+            return None
+        if not self.signed(public, raw):
             return None
         return None if self._problem(acc) else {**acc, "username": name}
 
@@ -214,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(204, b"", "application/json")
             return
         if path == "/v1/app/errors":
-            if self.account() is not None:
+            if self.account(raw) is not None:
                 self.state["reported"] += json.loads(raw)["errors"]
                 self._send(204, b"", "application/json")
             return
@@ -225,6 +251,9 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw)
         except ValueError:
             self.fail(400, "BAD_REQUEST", "Dữ liệu gửi lên không phải JSON")
+            return
+        public = str(body.get("public_key") or "")
+        if not self.signed(public, raw):
             return
         name = str(body.get("username", "")).strip().lower()
         acc = self.state["accounts"].get(name)
@@ -242,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         acc["devices"].add(device)
         token = secrets.token_urlsafe(32)
-        self.state["tokens"][token_key(token)] = (name, device)
+        self.state["tokens"][token_key(token)] = (name, device, public)
         self.server.save_tokens()
         self.ok({"token": token, "account": self.public(name, acc), "config": self.state["config"]})
 

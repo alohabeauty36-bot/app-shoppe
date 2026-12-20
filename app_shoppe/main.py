@@ -31,6 +31,12 @@ def selftest() -> int:
 
     try:
         assert secret.decrypt(secret.encrypt("thử")) == "thử"
+        from . import device_key
+
+        key = device_key.DeviceKey()
+        h = key.headers("GET", "/me", "", b"")
+        assert device_key.verify(key.public, h["X-Signature"], device_key.message(
+            "GET", "/me", "", h["X-Timestamp"], h["X-Nonce"], b"")), "chữ ký gọi máy chủ không chạy"
         import openpyxl  # noqa: F401  (đọc file Excel sản phẩm)
         import PIL  # noqa: F401  (cắt ảnh 1:1, gắn khung)
         from PySide6 import QtSvg  # noqa: F401  (icon giao diện)

@@ -27,6 +27,7 @@ from ..account import (
     UNLIMITED, USERNAME_KEY, Account, ApiClient, ApiError, Limits, FULL_PLANS, StoredSession, clear_session, device_id,
     load_session, save_session, short_device_id, utcnow,
 )
+from ..device_key import DeviceKey
 from . import theme
 
 log = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ class AccountController(QObject):
     def __init__(self, db, client: ApiClient | None = None, parent=None):
         super().__init__(parent)
         self.db = db
-        self.client = client or ApiClient(config.api_url())
+        self.client = client or ApiClient(config.api_url(), key=DeviceKey.load(db))
         self.device = device_id(db)
         remote_config.restore(db)
         self.account: Account | None = None
@@ -188,7 +189,7 @@ class AccountController(QObject):
         self.locked.emit(message)
 
     def logout(self) -> None:
-        client = ApiClient(self.client.base_url, self.client.token)
+        client = ApiClient(self.client.base_url, self.client.token, key=self.client.key)
         self._forget()
         self.run(client.logout, lambda _r, exc: exc and log.info("Đăng xuất trên máy chủ: %s", exc))
 

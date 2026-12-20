@@ -22,8 +22,8 @@ Làm theo thứ tự 1, 2, 3 là đã có trang đăng nhập chạy thật. 4 v
 
 - Địa chỉ gốc, ví dụ `https://api.tenmien.vn/v1`. **Bắt buộc https**, app từ chối http.
 - Gửi và nhận JSON, mã hóa UTF-8.
-- Trừ `/auth/login` và `/app/latest`, mọi API đều có header `Authorization: Bearer <token>`.
-- App gửi kèm header `X-App-Version`, ví dụ `0.19.0`.
+- Trừ `/auth/login` và `/app/latest`, mọi API đều có header `Authorization: Bearer <token>` và chữ ký của máy, xem mục Bảo mật.
+- App gửi kèm header `X-App-Version`, ví dụ `0.20.0`.
 - Ngày giờ theo ISO 8601 có múi giờ, ví dụ `2027-01-31T23:59:59+07:00`.
 - App bỏ qua các trường lạ, nên bạn thêm trường mới lúc nào cũng được.
 
@@ -41,15 +41,52 @@ App hiện nguyên văn `message` cho khách. Để trống `message` thì app d
 |---|---|---|---|
 | 401 | `INVALID_CREDENTIALS` | Sai tên hoặc mật khẩu | Báo lỗi ở trang đăng nhập |
 | 401 | `TOKEN_INVALID` | Token sai, hết hạn, đã thu hồi | Về trang đăng nhập |
+| 401 | `SIGNATURE_INVALID` | Chữ ký sai hoặc không phải khóa của máy này | Về trang đăng nhập |
+| 401 | `CLOCK_SKEW` | Giờ máy khách lệch. Thêm `"server_time"` là giờ Unix của máy chủ | Chỉnh theo giờ máy chủ rồi gọi lại một lần |
+| 401 | `REQUEST_REPLAYED` | Mã `X-Nonce` đã dùng | Ký lại, gọi lại một lần |
 | 403 | `ACCOUNT_LOCKED` | Bạn đã khóa tài khoản | Về trang đăng nhập |
 | 403 | `ACCOUNT_EXPIRED` | Hết hạn sử dụng | Về trang đăng nhập |
 | 403 | `DEVICE_LIMIT` | Vượt số máy cho phép | Về trang đăng nhập |
+| 403 | `IP_BLOCKED` | Địa chỉ IP đang bị chặn | Coi như mất mạng, cho dùng tạm |
 | 404 | `NOT_FOUND` | Không có sản phẩm này | Báo lỗi lượt đăng |
+| 413 | `TOO_LARGE` | Gói tin quá 64 KB | Báo lỗi |
 | 426 | `APP_OUTDATED` | Bắt buộc lên bản mới. Thêm `"url"` là link tải https | Về trang đăng nhập, hiện nút Tải bản mới |
 | 429 | `RATE_LIMITED` | Thử quá nhiều lần | Báo chờ rồi thử lại |
+| 503 | `API_DISABLED` | Bạn đang tắt API này | Hiện `message`, cho dùng tạm |
 | 5xx | tùy bạn | Máy chủ lỗi | Coi như mất mạng, cho dùng tạm |
 
 Chỉ dùng các mã 401 và 403 ở trên khi thật sự muốn ngắt quyền. Máy chủ đang bảo trì thì trả 503: khách vẫn dùng tạm được theo `offline_hours`.
+
+## Bảo mật
+
+Mỗi máy có một khóa riêng. App ký từng lượt gọi bằng khóa đó, máy chủ kiểm tra rồi mới trả dữ liệu. Nhờ vậy token bị lộ hay gói tin bị chép lại cũng không dùng được.
+
+1. Lần đầu chạy, app tạo cặp khóa **ECDSA P-256**. Khóa riêng mã hóa bằng tài khoản Windows và không rời khỏi máy.
+2. Khi đăng nhập, app gửi khóa công khai ở trường `public_key` (base64 của DER SubjectPublicKeyInfo). Máy chủ lưu theo máy. Đăng nhập lại thì token cũ của máy đó bị thu hồi.
+3. Mọi lượt gọi có token kèm 3 header:
+
+| Header | Giá trị |
+|---|---|
+| `X-Timestamp` | Giờ Unix, tính bằng giây |
+| `X-Nonce` | 32 ký tự hex ngẫu nhiên, mỗi lượt một mã |
+| `X-Signature` | Chữ ký ECDSA với SHA-256, dạng DER, mã hóa base64 |
+
+Phần được ký là 6 dòng nối bằng `\n`, không có xuống dòng ở cuối:
+
+```
+GET
+/products
+page=1&per_page=100
+1798765432
+0f1e2d3c4b5a69788796a5b4c3d2e1f0
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+```
+
+Lần lượt là phương thức, đường dẫn bỏ phần `/v1`, chuỗi sau dấu `?` giữ nguyên từng ký tự (không có thì dòng trống), `X-Timestamp`, `X-Nonce`, và SHA-256 dạng hex của nội dung gửi lên.
+
+Máy chủ từ chối khi giờ lệch quá 300 giây, khi mã `X-Nonce` đã dùng, hoặc khi chữ ký sai. `/auth/logout` không cần chữ ký, nên máy hỏng khóa vẫn đăng xuất được.
+
+Token hết hạn sau 30 ngày không dùng. Mỗi lần app gọi, hạn được tính lại.
 
 ## 1. Đăng nhập: `POST /auth/login`
 
@@ -61,7 +98,8 @@ App gửi:
   "password": "matkhau",
   "device_id": "5f0c9a3be1d24c7799aa01bc23de45f6",
   "device_name": "DESKTOP-AN",
-  "app_version": "0.19.0"
+  "app_version": "0.20.0",
+  "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE..."
 }
 ```
 
@@ -279,7 +317,7 @@ Không cần token.
 
 ```json
 {
-  "version": "0.19.0",
+  "version": "0.20.0",
   "url": "https://tai.tenmien.vn/AppShoppe-windows.zip",
   "sha256": "64 ký tự hex của file zip",
   "notes": ["Thêm chức năng A", "Sửa lỗi B"],
@@ -308,8 +346,9 @@ Có từ app 0.19.0. Khi mất mạng, hết thời gian chờ hoặc hosting tr
 | Bảng | Cột chính |
 |---|---|
 | `accounts` | id, username (duy nhất, chữ thường), password_hash, full_name, plan, max_shops, max_devices, expires_at, locked, note |
-| `devices` | account_id, device_id, device_name, first_seen, last_seen |
-| `tokens` | token_hash, account_id, device_id, created_at, revoked_at |
+| `devices` | account_id, device_id, device_name, public_key, first_seen, last_seen |
+| `tokens` | token_hash, account_id, device_id, created_at, expires_at |
+| `request_nonces` | nonce (duy nhất), created_at. Xóa được sau 10 phút |
 | `products` | id, các trường ở mục 4, active, batch_id, drive_folder_id |
 | `product_contents` | product_id, batch_id, thứ tự, name, description |
 | `product_media` | product_id, loại (cover, image, video), drive_file_id, name, size, thứ tự |
@@ -320,8 +359,10 @@ Trang quản trị của bạn cần tối thiểu: tạo tài khoản, đổi g
 
 ## Kiểm tra trước khi nối vào app
 
+Các lệnh có token bên dưới thiếu chữ ký nên máy chủ phải trả 426 `APP_OUTDATED`. Muốn thử đủ, trỏ app vào máy chủ bằng `APP_SHOPPE_API`.
+
 ```bash
-curl -X POST https://api.tenmien.vn/v1/auth/login -H "Content-Type: application/json" -d '{"username":"thu","password":"...","device_id":"may-thu-1","device_name":"PC","app_version":"0.19.0"}'
+curl -X POST https://api.tenmien.vn/v1/auth/login -H "Content-Type: application/json" -d '{"username":"thu","password":"...","device_id":"may-thu-1","device_name":"PC","app_version":"0.20.0"}'
 curl https://api.tenmien.vn/v1/me -H "Authorization: Bearer <token>"
 curl "https://api.tenmien.vn/v1/products?page=1&per_page=100" -H "Authorization: Bearer <token>"
 curl https://api.tenmien.vn/v1/products/<id>/media -H "Authorization: Bearer <token>"

@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS products (
     video_folder  TEXT NOT NULL DEFAULT '',
     product_line  TEXT NOT NULL DEFAULT '',
     category      TEXT NOT NULL DEFAULT '',
+    remote_id     TEXT NOT NULL DEFAULT '',   -- mã trong Kho sản phẩm dùng chung, '' = tự nhập
+    remote_data   TEXT NOT NULL DEFAULT '',   -- dữ liệu riêng của kho (JSON)
     created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS post_jobs (
@@ -275,6 +277,8 @@ class Database:
             ("products", "video_folder", "TEXT NOT NULL DEFAULT ''"),
             ("products", "product_line", "TEXT NOT NULL DEFAULT ''"),
             ("products", "category", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "remote_id", "TEXT NOT NULL DEFAULT ''"),
+            ("products", "remote_data", "TEXT NOT NULL DEFAULT ''"),
             ("profiles", "frame_path", "TEXT NOT NULL DEFAULT ''"),
             ("post_jobs", "scheduled_at", "TEXT NOT NULL DEFAULT ''"),
             ("post_jobs", "started_at", "TEXT NOT NULL DEFAULT ''"),
@@ -424,7 +428,7 @@ class Database:
     _PRODUCT_COLS = ("name", "description", "ingredients", "pack_spec", "image_folder",
                      "weight_text", "size_text", "price", "stock", "sku", "cover_folder",
                      "brand", "origin", "shelf_life", "maker_name", "maker_address", "cert_number", "cert_files", "video_folder",
-                     "product_line", "category")
+                     "product_line", "category", "remote_id", "remote_data")
 
     def _row_to_product(self, row: sqlite3.Row):
         from .products import Product
@@ -514,6 +518,12 @@ class Database:
         with self._lock:
             self.conn.execute("UPDATE post_jobs SET scheduled_at=?, message=?, updated_at=? WHERE id=? AND status=?",
                               (scheduled_at, message, now_text(), job_id, JOB_SCHEDULED))
+            self.conn.commit()
+
+    def set_job_product_name(self, job_id: int, name: str) -> None:
+        """Nội dung kho đổi sau khi xếp lịch: ghi lại đúng tên sắp đăng."""
+        with self._lock:
+            self.conn.execute("UPDATE post_jobs SET product_name=? WHERE id=?", (name, job_id))
             self.conn.commit()
 
     def batch_jobs(self, batch: str) -> list[sqlite3.Row]:

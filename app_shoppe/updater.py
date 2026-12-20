@@ -33,7 +33,7 @@ from typing import Callable
 
 import requests
 
-from . import __version__, paths
+from . import __version__, config, paths
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +71,7 @@ class UpdateInfo:
     changes: list[str] = field(default_factory=list)
     changed_files: int | None = None
     note: str = ""
+    sha256: str = ""                # mã kiểm tra file tải về (bản .exe lấy từ máy chủ)
 
     @property
     def latest_label(self) -> str:
@@ -222,7 +223,8 @@ def _get(session: requests.Session, url: str, **kw) -> requests.Response:
             when = f" (sau {datetime.fromtimestamp(int(reset)):%H:%M})"
         raise UpdateError(f"GitHub tạm giới hạn số lần kiểm tra từ mạng của bạn. Thử lại sau{when}.")
     if resp.status_code == 404:
-        raise UpdateError("Không tìm thấy bản phát hành trên GitHub.")
+        raise UpdateError("Không tìm thấy bản mới trên GitHub. Nếu kho mã đã chuyển riêng tư, hãy cập nhật "
+                          "bằng lệnh git pull trong thư mục app.")
     if resp.status_code >= 400:
         raise UpdateError(f"GitHub trả lỗi {resp.status_code}. Thử lại sau.")
     return resp
@@ -247,7 +249,7 @@ def check_for_update(app_dir: Path | None = None, session: requests.Session | No
     session = session or _session()
     mode = mode or install_mode()
     if mode == "frozen":
-        return _check_release(session)
+        return _check_api() if config.is_commercial() else _check_release(session)
     return _check_source(app_dir, session)
 
 
@@ -292,6 +294,41 @@ def _check_source(app_dir: Path, session: requests.Session) -> UpdateInfo:
         write_state(app_dir, commit=sha, version=info.latest_version)
         info.current_commit = sha
     return info
+
+
+def _check_api() -> UpdateInfo:
+    """Bản .exe giao cho khách: hỏi máy chủ của người bán (kho mã GitHub để riêng tư)."""
+    from .account import ApiClient, ApiError
+    from .library import direct_url
+
+    try:
+        data = ApiClient(config.api_url()).latest_app()
+    except ApiError as exc:
+        raise UpdateError(str(exc)) from exc
+    version = str(data.get("version") or "").lstrip("vV")
+    url, sha = str(data.get("url") or ""), str(data.get("sha256") or "").lower()
+    if not re.search(r"\d", version):
+        raise UpdateError("Máy chủ chưa có thông tin bản mới.")
+    newer = is_newer(version, __version__)
+    if newer:
+        url = direct_url(url)
+        if not config.is_safe_url(url) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+            raise UpdateError("Máy chủ trả thiếu link tải https hoặc mã kiểm tra (sha256) của bản mới.")
+    notes = data.get("notes")
+    return UpdateInfo(mode="frozen", available=newer, current_version=__version__, current_commit="",
+                      latest_version=version, latest_ref=version, latest_date=str(data.get("published_at") or ""),
+                      download_url=url, changes=[str(n) for n in notes][:15] if isinstance(notes, list) else [],
+                      sha256=sha)
+
+
+def verify_sha256(path: Path, expected: str) -> None:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    if h.hexdigest() != expected:
+        path.unlink(missing_ok=True)
+        raise UpdateError("File tải về không khớp mã kiểm tra nên app không cài. Thử lại sau.")
 
 
 def _check_release(session: requests.Session) -> UpdateInfo:
@@ -543,6 +580,8 @@ def install_update(info: UpdateInfo, progress: Callable[[str, int, int], None] |
     download(info.download_url, zip_path, lambda d, t: report("download", d, t), cancelled=cancelled)
     if cancelled and cancelled():
         raise UpdateError("Đã hủy cập nhật.")
+    if info.sha256:
+        verify_sha256(zip_path, info.sha256)
     report("extract")
     app_dir = paths.app_dir()
     pid = os.getpid()

@@ -1,0 +1,317 @@
+"""Tài khoản người dùng phần mềm: gọi API đăng nhập, gói Thường / VIP, nhớ phiên đăng nhập.
+
+Không phụ thuộc giao diện. Các API xem docs/API.md.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import platform
+import sys
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+import requests
+
+from . import __version__, secret
+
+log = logging.getLogger(__name__)
+
+PLAN_STANDARD = "standard"
+PLAN_VIP = "vip"
+PLAN_NAMES = {PLAN_STANDARD: "Thường", PLAN_VIP: "VIP"}
+TIMEOUT = (8, 25)
+SESSION_KEY = "account_session"
+USERNAME_KEY = "account_username"
+DEFAULT_OFFLINE_HOURS = 24
+CLOCK_SLACK = timedelta(minutes=10)
+
+# Mã lỗi làm mất quyền dùng app (khác với lỗi mạng / lỗi máy chủ tạm thời)
+BLOCKING_CODES = {"TOKEN_INVALID", "ACCOUNT_LOCKED", "ACCOUNT_EXPIRED", "DEVICE_LIMIT", "APP_OUTDATED",
+                  "INVALID_CREDENTIALS"}
+MESSAGES = {
+    "INVALID_CREDENTIALS": "Sai tên đăng nhập hoặc mật khẩu.",
+    "TOKEN_INVALID": "Phiên đăng nhập đã hết hiệu lực. Hãy đăng nhập lại.",
+    "ACCOUNT_LOCKED": "Tài khoản đang bị khóa. Liên hệ người bán phần mềm.",
+    "ACCOUNT_EXPIRED": "Tài khoản đã hết hạn. Liên hệ người bán phần mềm để gia hạn.",
+    "DEVICE_LIMIT": "Tài khoản đã dùng đủ số máy cho phép. Liên hệ người bán để đổi máy.",
+    "APP_OUTDATED": "Bản phần mềm này đã cũ. Hãy cài bản mới để tiếp tục.",
+    "RATE_LIMITED": "Thử quá nhiều lần. Chờ vài phút rồi thử lại.",
+    "PLAN_REQUIRED": "Chức năng này cần gói VIP.",
+    "NOT_FOUND": "Không tìm thấy dữ liệu trên máy chủ.",
+}
+_STATUS_CODES = {401: "TOKEN_INVALID", 404: "NOT_FOUND", 426: "APP_OUTDATED", 429: "RATE_LIMITED"}
+
+
+class ApiError(Exception):
+    """Lỗi gọi API, thông báo đã viết cho người dùng.
+
+    temporary=True: mất mạng / máy chủ lỗi, thử lại sau, không được coi là mất quyền.
+    """
+
+    def __init__(self, code: str, message: str = "", temporary: bool = False, url: str = ""):
+        super().__init__(message or MESSAGES.get(code, "Máy chủ báo lỗi."))
+        self.code = code
+        self.temporary = temporary
+        self.url = url      # APP_OUTDATED: chỗ tải bản mới
+
+    @property
+    def blocking(self) -> bool:
+        return not self.temporary and self.code in BLOCKING_CODES
+
+
+# ====================================================================== gói
+def _limit(value, default: int | None) -> int | None:
+    """Số nguyên >= 0; null = không giới hạn; thiếu hoặc sai kiểu = mặc định của gói."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return default
+    return value
+
+
+@dataclass(frozen=True)
+class Limits:
+    """Giới hạn theo gói. None = không giới hạn."""
+    max_shops: int | None = None
+    max_images: int | None = None       # ảnh trong Kho mỗi sản phẩm, tính cả ảnh đại diện
+    max_videos: int | None = None
+    multi_content: bool = True          # nhiều tên / mô tả cho một sản phẩm
+
+    @classmethod
+    def for_plan(cls, plan: str) -> Limits:
+        return UNLIMITED if plan == PLAN_VIP else STANDARD
+
+    @classmethod
+    def from_dict(cls, d, plan: str) -> Limits:
+        base = cls.for_plan(plan)
+        if not isinstance(d, dict):
+            return base
+
+        def get(key: str, default):
+            if key in d and d[key] is None:
+                return None
+            return _limit(d.get(key), default)
+
+        multi = d.get("multi_content")
+        return cls(get("max_shops", base.max_shops), get("max_images", base.max_images),
+                   get("max_videos", base.max_videos), multi if isinstance(multi, bool) else base.multi_content)
+
+    def to_dict(self) -> dict:
+        return {"max_shops": self.max_shops, "max_images": self.max_images, "max_videos": self.max_videos,
+                "multi_content": self.multi_content}
+
+
+UNLIMITED = Limits()
+STANDARD = Limits(max_shops=3, max_images=9, max_videos=2, multi_content=False)
+
+
+def parse_iso(text) -> datetime | None:
+    try:
+        dt = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@dataclass
+class Account:
+    id: str = ""
+    username: str = ""
+    full_name: str = ""
+    plan: str = PLAN_STANDARD
+    plan_name: str = ""
+    expires_at: datetime | None = None      # None = không có hạn
+    limits: Limits = field(default_factory=lambda: STANDARD)
+    offline_hours: int = DEFAULT_OFFLINE_HOURS
+
+    @classmethod
+    def from_dict(cls, d) -> Account:
+        if not isinstance(d, dict) or not d.get("username"):
+            raise ApiError("BAD_RESPONSE", "Máy chủ trả thông tin tài khoản không đúng định dạng.", temporary=True)
+        plan = str(d.get("plan") or PLAN_STANDARD).lower()
+        expires = None
+        if d.get("expires_at"):
+            expires = parse_iso(d["expires_at"])
+            if expires is None:
+                raise ApiError("BAD_RESPONSE", "Máy chủ trả ngày hết hạn không đúng định dạng.", temporary=True)
+        return cls(id=str(d.get("id") or ""), username=str(d["username"]), full_name=str(d.get("full_name") or ""),
+                   plan=plan, plan_name=str(d.get("plan_name") or PLAN_NAMES.get(plan, plan)),
+                   expires_at=expires, limits=Limits.from_dict(d.get("limits"), plan),
+                   offline_hours=_limit(d.get("offline_hours"), DEFAULT_OFFLINE_HOURS))
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "username": self.username, "full_name": self.full_name, "plan": self.plan,
+                "plan_name": self.plan_name, "limits": self.limits.to_dict(), "offline_hours": self.offline_hours,
+                "expires_at": self.expires_at.isoformat() if self.expires_at else None}
+
+    @property
+    def display_name(self) -> str:
+        return self.full_name or self.username
+
+    def expired(self, now: datetime | None = None) -> bool:
+        return self.expires_at is not None and (now or utcnow()) >= self.expires_at
+
+    def days_left(self, now: datetime | None = None) -> int | None:
+        if self.expires_at is None:
+            return None
+        return max(0, (self.expires_at - (now or utcnow())).days)
+
+    def expiry_text(self) -> str:
+        if self.expires_at is None:
+            return "không có hạn"
+        days = self.days_left()
+        day = self.expires_at.astimezone().strftime("%d/%m/%Y")
+        if self.expired():
+            return f"đã hết hạn {day}"
+        return f"còn {days} ngày ({day})" if days else f"hết hạn trong hôm nay ({day})"
+
+
+# ====================================================================== máy
+def _machine_guid() -> str:
+    if sys.platform == "win32":
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0,
+                                winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
+                return str(winreg.QueryValueEx(key, "MachineGuid")[0])
+        except OSError:
+            return ""
+    return ""
+
+
+def device_id(db) -> str:
+    """Mã máy ổn định: băm MachineGuid của Windows, không gửi mã gốc. Không đọc được thì tự tạo và lưu lại."""
+    raw = _machine_guid()
+    if not raw:
+        raw = db.get_setting("device_seed")
+        if not raw:
+            raw = uuid.uuid4().hex
+            db.set_setting("device_seed", raw)
+    return hashlib.sha256(f"app-shoppe:{raw}".encode()).hexdigest()[:32]
+
+
+def short_device_id(value: str) -> str:
+    """Mã máy rút gọn để đọc qua điện thoại: ABCD-1234."""
+    v = value[:8].upper()
+    return f"{v[:4]}-{v[4:]}"
+
+
+# ====================================================================== gọi API
+class ApiClient:
+    def __init__(self, base_url: str, token: str = "", session: requests.Session | None = None):
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self._session = session
+
+    def request(self, method: str, path: str, body: dict | None = None, params: dict | None = None,
+                auth: bool = True) -> dict:
+        headers = {"Accept": "application/json", "User-Agent": f"AppShoppe/{__version__}",
+                   "X-App-Version": __version__}
+        if auth:
+            if not self.token:
+                raise ApiError("TOKEN_INVALID")
+            headers["Authorization"] = f"Bearer {self.token}"
+        send = (self._session or requests).request
+        try:
+            resp = send(method, self.base_url + path, json=body, params=params, headers=headers, timeout=TIMEOUT)
+        except requests.RequestException as exc:
+            log.warning("API %s %s: %s", method, path, exc.__class__.__name__)
+            raise ApiError("OFFLINE", "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",
+                           temporary=True) from exc
+        if resp.status_code == 204:
+            return {}
+        try:
+            data = resp.json()
+        except ValueError:
+            data = None
+        if resp.status_code >= 400:
+            raise self._error(resp.status_code, data)
+        if not isinstance(data, dict):
+            raise ApiError("BAD_RESPONSE", "Máy chủ trả dữ liệu không đúng định dạng.", temporary=True)
+        return data
+
+    @staticmethod
+    def _error(status: int, data) -> ApiError:
+        err = data.get("error") if isinstance(data, dict) else None
+        err = err if isinstance(err, dict) else {}
+        code = str(err.get("code") or "")
+        if status >= 500 or status == 429:
+            return ApiError(code or _STATUS_CODES.get(status, "SERVER_ERROR"),
+                            str(err.get("message") or "") or MESSAGES.get(_STATUS_CODES.get(status, ""), "")
+                            or f"Máy chủ đang lỗi ({status}). Thử lại sau ít phút.", temporary=True)
+        code = code or _STATUS_CODES.get(status, f"HTTP_{status}")
+        message = str(err.get("message") or "") or MESSAGES.get(code, f"Máy chủ từ chối yêu cầu ({status}).")
+        return ApiError(code, message, url=str(err.get("url") or ""))
+
+    # ---------------------------------------------------------------- tài khoản
+    def login(self, username: str, password: str, device: str) -> Account:
+        data = self.request("POST", "/auth/login", auth=False, body={
+            "username": username, "password": password, "device_id": device,
+            "device_name": platform.node()[:60], "app_version": __version__})
+        token = data.get("token")
+        if not isinstance(token, str) or not token:
+            raise ApiError("BAD_RESPONSE", "Máy chủ không trả mã phiên đăng nhập (token).", temporary=True)
+        account = Account.from_dict(data.get("account"))
+        self.token = token
+        return account
+
+    def me(self) -> Account:
+        return Account.from_dict(self.request("GET", "/me").get("account"))
+
+    def logout(self) -> None:
+        self.request("POST", "/auth/logout")
+
+    def latest_app(self) -> dict:
+        return self.request("GET", "/app/latest", auth=False)
+
+
+# ====================================================================== nhớ phiên đăng nhập
+@dataclass
+class StoredSession:
+    token: str
+    account: Account
+    verified_at: datetime       # lần cuối máy chủ xác nhận tài khoản còn dùng được
+
+    def offline_problem(self, now: datetime | None = None) -> str:
+        """Lý do không cho dùng tạm khi mất mạng; '' = cho dùng."""
+        now = now or utcnow()
+        if now < self.verified_at - CLOCK_SLACK:
+            return "Đồng hồ máy tính đang sai. Chỉnh lại giờ hoặc kết nối mạng để kiểm tra tài khoản."
+        if self.account.expired(now):
+            return MESSAGES["ACCOUNT_EXPIRED"]
+        if now - self.verified_at > timedelta(hours=self.account.offline_hours):
+            return (f"Đã quá {self.account.offline_hours} giờ chưa kiểm tra được tài khoản. "
+                    "Hãy kết nối mạng rồi thử lại.")
+        return ""
+
+
+def save_session(db, session: StoredSession) -> None:
+    text = json.dumps({"token": session.token, "account": session.account.to_dict(),
+                       "verified_at": session.verified_at.isoformat()}, ensure_ascii=False)
+    db.set_setting(SESSION_KEY, secret.encrypt(text))
+
+
+def load_session(db) -> StoredSession | None:
+    stored = db.get_setting(SESSION_KEY)
+    if not stored:
+        return None
+    try:
+        d = json.loads(secret.decrypt(stored))
+        verified = parse_iso(d["verified_at"])
+        if not d["token"] or verified is None:
+            return None
+        return StoredSession(d["token"], Account.from_dict(d["account"]), verified)
+    except (secret.SecretError, ValueError, KeyError, TypeError, ApiError):
+        log.warning("Phiên đăng nhập đã lưu không đọc được, cần đăng nhập lại")
+        return None
+
+
+def clear_session(db) -> None:
+    db.set_setting(SESSION_KEY, "")

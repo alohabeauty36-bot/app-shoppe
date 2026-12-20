@@ -21,6 +21,7 @@ Mỗi lượt đăng dùng 9 ảnh: 1 ảnh đại diện lấy ngẫu nhiên tr
 
 from __future__ import annotations
 
+import json
 import math
 import random
 import re
@@ -85,6 +86,10 @@ class Product:
     # Ngành hàng trên Shopee, các cấp cách nhau bằng ">" (vd "Thực phẩm và đồ uống > Đồ uống > Trà").
     # Để trống: Shopee gợi ý / bạn chọn trong tab; lưu xong lần đầu app tự nhớ cho các lần sau.
     category: str = ""
+    # Sản phẩm lấy từ Kho dùng chung (library.py): mã trên máy chủ và dữ liệu riêng của kho (JSON).
+    # Ảnh, video của sản phẩm này tải từ kho lúc đăng, không dùng các thư mục ở trên.
+    remote_id: str = ""
+    remote_data: str = ""
     source_row: int = 0
     created_at: str = ""
 
@@ -104,6 +109,22 @@ class Product:
 
     def full_description(self) -> str:
         return compose_description(self.description, self.ingredients, self.pack_spec)
+
+    def remote_info(self) -> dict:
+        if not self.remote_data:
+            return {}
+        try:
+            info = json.loads(self.remote_data)
+        except ValueError:
+            return {}
+        return info if isinstance(info, dict) else {}
+
+    def contents(self) -> list[tuple[str, str]]:
+        """Các bộ (tên, mô tả đầy đủ). Sản phẩm tự nhập luôn có đúng 1 bộ; sản phẩm kho có thể có nhiều."""
+        rows = self.remote_info().get("contents") if self.remote_id else None
+        out = [(c["name"], compose_description(c.get("description") or "", self.ingredients, self.pack_spec))
+               for c in rows or [] if isinstance(c, dict) and c.get("name")]
+        return out or [(self.name, self.full_description())]
 
     def certificate_files(self) -> list[Path]:
         return split_cert_files(self.cert_files)
@@ -234,7 +255,8 @@ class NameIndex:
             self.add(p)
 
     def add(self, product: Product) -> None:
-        for key in dict.fromkeys(norm_name(w) for w in variants.expand(product.name)):
+        names = [w for name, _ in product.contents() for w in variants.expand(name)]
+        for key in dict.fromkeys(norm_name(w) for w in names):
             if key:
                 self._by_name.setdefault(key, []).append(product)
 
@@ -553,6 +575,27 @@ def validate_certificate(product: Product) -> list[Issue]:
     return out
 
 
+def validate_library(product: Product) -> list[Issue]:
+    """Sản phẩm từ kho: kiểm tra số ảnh máy chủ báo và độ dài của mọi bộ tên / mô tả."""
+    info = product.remote_info()
+    out: list[Issue] = []
+    if info.get("removed"):
+        out.append(Issue("error", "Sản phẩm không còn trong kho chia sẻ cho tài khoản này", field="name"))
+    covers, images = info.get("covers"), info.get("images")
+    if covers == 0:
+        out.append(Issue("error", "Kho chưa có ảnh đại diện cho sản phẩm này", field="cover"))
+    if isinstance(images, int) and images < GALLERY_NEED:
+        out.append(Issue("error", f"Kho có {images} ảnh sản phẩm, cần ít nhất {GALLERY_NEED}", field="gallery"))
+    for n, (name, desc) in enumerate(product.contents()[1:], start=2):
+        for label, text, limit in (("Tên", name, NAME_MAX), ("Mô tả", desc, DESC_MAX)):
+            spin = variants.info(text)
+            if spin.error:
+                out.append(Issue("error", f"{label} thứ {n}: {spin.error}", field="name"))
+            elif spin.max_len > limit:
+                out.append(Issue("error", f"{label} thứ {n} dài {spin.max_len} ký tự, tối đa {limit}", field="name"))
+    return out
+
+
 def validate(product: Product, default_price: int | None = None,
              default_stock: int | None = None) -> list[Issue]:
     issues: list[Issue] = []
@@ -585,7 +628,9 @@ def validate(product: Product, default_price: int | None = None,
                             field="description"))
 
     covers: list[Path] = []
-    if not product.cover_folder:
+    if product.remote_id:
+        issues += validate_library(product)
+    elif not product.cover_folder:
         issues.append(Issue("error", "Thiếu thư mục ảnh đại diện", field="cover"))
     elif not Path(product.cover_folder).is_dir():
         issues.append(Issue("error", f"Không thấy thư mục ảnh đại diện: {product.cover_folder}", field="cover"))
@@ -595,7 +640,9 @@ def validate(product: Product, default_price: int | None = None,
             issues.append(Issue("error", "Thư mục ảnh đại diện không có ảnh .jpg/.png", field="cover"))
 
     gallery: list[Path] = []
-    if not product.image_folder:
+    if product.remote_id:
+        pass    # ảnh nằm trong kho, đã kiểm tra ở validate_library
+    elif not product.image_folder:
         issues.append(Issue("error", "Thiếu thư mục ảnh sản phẩm", field="gallery"))
     elif not Path(product.image_folder).is_dir():
         issues.append(Issue("error", f"Không thấy thư mục ảnh sản phẩm: {product.image_folder}", field="gallery"))

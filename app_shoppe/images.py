@@ -34,6 +34,7 @@ class ImagePlan:
     cover: str                       # ảnh đại diện (nguồn)
     gallery: list[str]               # 8 ảnh còn lại (nguồn)
     frame: str = ""                  # khung PNG của shop, rỗng = không khung
+    from_library: bool = False       # ảnh tải từ Kho sản phẩm (tên file trên máy không có ý nghĩa)
 
     @property
     def sources(self) -> list[str]:
@@ -237,6 +238,9 @@ def describe(result: PrepareResult, plan: ImagePlan) -> str:
     largest = max(i.bytes for i in result.images)
     sides = sorted({i.side for i in result.images})
     frame = Path(plan.frame).name if plan.frame else "không có khung"
+    if plan.from_library:
+        return (f"Ảnh từ kho: 1 ảnh đại diện + {len(plan.gallery)} ảnh khác; khung: {frame}; "
+                f"cắt 1:1 {'/'.join(map(str, sides))}px, ảnh lớn nhất {largest / 1024:.0f} KB")
     return (f"Ảnh đại diện: {Path(plan.cover).name} (thư mục {Path(plan.cover).parent.name}); "
             f"8 ảnh khác: {', '.join(Path(g).name for g in plan.gallery)}; khung: {frame}; "
             f"cắt 1:1 {'/'.join(map(str, sides))}px, ảnh lớn nhất {largest / 1024:.0f} KB")

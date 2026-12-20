@@ -92,6 +92,7 @@ _ICONS = {
     "list": '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
     "chevron_left": '<path d="M15 5l-7 7 7 7"/>',
     "chevron_right": '<path d="M9 5l7 7-7 7"/>',
+    "cloud": '<path d="M7 18a4.5 4.5 0 0 1-.6-9A6 6 0 0 1 18 8.6 4.7 4.7 0 0 1 17.5 18z"/><path d="M12 11v5M9.8 13.8L12 16l2.2-2.2"/>',
     "users": '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
 }
 _cache: dict[tuple[str, str, int], QIcon] = {}
@@ -214,6 +215,27 @@ QToolTip {{ background: {SIDEBAR}; color: white; border: none; padding: 6px 8px;
 #NavButton:checked #NavBadge {{ background: white; color: {PRIMARY}; }}
 #UpdateDot {{ background: #22C55E; border-radius: 4px; }}
 #VersionLabel {{ color: #6E778A; font-size: 11px; padding: 4px 14px 10px 14px; }}
+
+/* ---- tài khoản */
+#AccountCard {{ background: {SIDEBAR_HOVER}; border: 1px solid #343A4A; border-radius: 8px; text-align: left;
+                padding: 0; min-height: 58px; max-height: 58px; }}
+#AccountCard:hover {{ border-color: {PRIMARY}; }}
+#SideBar #AccountName {{ color: white; font-weight: 600; }}
+#SideBar #AccountInfo {{ color: #9AA2B3; font-size: 11px; }}
+#SideBar #AccountInfo[kind="warn"] {{ color: #FBBF24; }}
+#PlanBadge {{ border-radius: 8px; padding: 1px 7px; font-size: 10px; font-weight: 700;
+             background: #3B4252; color: white; }}
+#SideBar #PlanBadge {{ background: #454D60; color: white; }}
+#PlanBadge[kind="vip"], #SideBar #PlanBadge[kind="vip"] {{ background: #FBBF24; color: #3B2A00; }}
+#LoginSide {{ background: {SIDEBAR}; }}
+#LoginSide QLabel {{ color: {SIDEBAR_TEXT}; background: transparent; }}
+#LoginSide #LoginBrand {{ color: white; font-size: 22px; font-weight: 700; }}
+#LoginForm {{ background: {SURFACE}; }}
+#LoginTitle {{ font-size: 22px; font-weight: 700; }}
+#LoginForm QLineEdit {{ min-height: 28px; }}
+#LoginForm QPushButton[primary="true"] {{ min-height: 28px; }}
+#LinkButton {{ background: transparent; border: none; color: {PRIMARY}; padding: 2px; }}
+#LinkButton:hover {{ color: {PRIMARY_HOVER}; }}
 
 /* ---- tiêu đề trang */
 #PageHeader {{ background: {SURFACE}; border-bottom: 1px solid {BORDER}; }}

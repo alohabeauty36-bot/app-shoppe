@@ -17,18 +17,21 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QMessageBox,
+    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from .. import learn
+from .. import learn, library
+from ..account import UNLIMITED
 from .. import products as prod
 from ..shopee_poster import config_path, load_config
 from .dialogs import ask_yes_no
 from .posting import PostRequest
 from . import theme
+from .library_dialogs import LibraryProductDialog, media_text
 from .product_dialogs import PostDialog, ProductDialog
 from .widgets import ActionBar, EmptyState, StatsBar
 
@@ -95,6 +98,13 @@ class ProductsTab(QWidget):
         top = QHBoxLayout()
         top.addWidget(self.search, 1)
         top.addWidget(self.summary)
+        # Đặt cạnh ô tìm kiếm: thanh công cụ đã đầy, thêm nút sẽ đẩy "Đăng lên shop" vào menu ẩn
+        self.act_sync = None
+        if getattr(main, "account", None) is not None:
+            self.act_sync = QPushButton(theme.icon("cloud"), " Đồng bộ kho")
+            self.act_sync.setToolTip("Lấy sản phẩm trong kho được chia sẻ cho tài khoản này")
+            self.act_sync.clicked.connect(self.sync_library)
+            top.addWidget(self.act_sync)
 
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
@@ -193,7 +203,7 @@ class ProductsTab(QWidget):
                 C_NAME: it(p.name),
                 C_LINE: it(p.product_line),
                 C_PACK: it(p.pack_spec),
-                C_IMG: it(f"{n_cover}/{n_img}"),
+                C_IMG: it("Kho" if p.remote_id else f"{n_cover}/{n_img}"),
                 C_WEIGHT: it(f"{weight} g" if weight else p.weight_text),
                 C_SIZE: it("x".join(map(str, dims)) if dims else p.size_text),
                 C_PRICE: it(f"{p.price:,}".replace(",", ".") if p.price else ""),
@@ -218,6 +228,10 @@ class ProductsTab(QWidget):
             check.setToolTip("\n".join(tip))
             cells[C_CHECK] = check
             cells[C_NAME].setToolTip(p.full_description()[:800])
+            if p.remote_id:
+                n = len(p.contents())
+                cells[C_IMG].setToolTip(f"Từ kho: {media_text(p)}" + (f"; {n} bộ tên, mô tả" if n > 1 else "")
+                                        + ". App tự tải khi đăng.")
             cells[C_LINE].setToolTip("Ngành hàng Shopee: " + (p.category or "chưa có (lưu xong lần đầu app tự nhớ)"))
             for col, item in cells.items():
                 self.table.setItem(row, col, item)
@@ -258,7 +272,7 @@ class ProductsTab(QWidget):
     def _update_actions(self) -> None:
         n = len(self.selected_ids())
         self.act_edit.setEnabled(n == 1)
-        self.act_folder.setEnabled(n == 1)
+        self.act_folder.setEnabled(n == 1 and not self.products[self.selected_ids()[0]].remote_id)
         self.act_preview.setEnabled(n == 1)
         self.act_delete.setEnabled(n >= 1)
         self.act_post.setEnabled(n >= 1)
@@ -331,9 +345,44 @@ class ProductsTab(QWidget):
             self.db.add_product(dlg.result_product)
             self.refresh()
 
+    # ------------------------------------------------------------------ kho dùng chung
+    def sync_library(self) -> None:
+        ctl = self.main.account
+        if self.act_sync is None or not self.act_sync.isEnabled() or not ctl.logged_in:
+            return
+        self.act_sync.setEnabled(False)
+        self.main.status("Đang đồng bộ kho sản phẩm...", 0)
+
+        def done(items, error):
+            self.act_sync.setEnabled(True)
+            if error is not None:
+                self.main.status("")
+                if error.blocking:
+                    ctl.lock(str(error))
+                else:
+                    QMessageBox.warning(self, "Đồng bộ kho", str(error))
+                return
+            if not ctl.logged_in:
+                return
+            result = library.sync(self.db, items, ctl.limits)
+            self.refresh()
+            self.main.status(result.text(), 15000)
+
+        ctl.run(lambda: library.fetch_products(ctl.client), done)
+
+    def _edit_library_product(self, product) -> None:
+        dlg = LibraryProductDialog(self, product)
+        if dlg.exec() and dlg.result_product:
+            self.db.update_product(dlg.result_product)
+            self.refresh()
+
     def edit_product(self) -> None:
         ids = self.selected_ids()
         if len(ids) != 1:
+            return
+        product = self.db.get_product(ids[0])
+        if product.remote_id:
+            self._edit_library_product(product)
             return
         dlg = ProductDialog(self, self.db.get_product(ids[0]), self._profiles_for_preview(),
                             categories=self._categories(), existing=self.db.list_products())
@@ -388,9 +437,13 @@ class ProductsTab(QWidget):
         if not profiles:
             QMessageBox.information(self, "Đăng sản phẩm", "Chưa có profile/shop nào. Hãy thêm ở tab Profile.")
             return
+        if hasattr(self.main, "allowed_profile_ids"):
+            allowed = self.main.allowed_profile_ids()
+            profiles = [p for p in profiles if p.id in allowed]
+        limits = getattr(self.main, "limits", UNLIMITED)
         dlg = PostDialog(self, self.db, items, profiles, self.main.browser.is_open, self.db.saved_pairs(),
                          preselect=[profile_id] if profile_id is not None else None,
-                         preview=self.main.posting.preview)
+                         preview=self.main.posting.preview, multi_content=limits.multi_content)
         if not dlg.exec():
             return
         req = PostRequest(items, dlg.selected_profile_ids, dlg.price_value, dlg.stock_value,
@@ -489,4 +542,16 @@ class ProductsTab(QWidget):
         from .image_widgets import ImagePreviewDialog
 
         profiles = sorted(self.main.profiles.values(), key=lambda p: (p.group_name, p.name))
-        ImagePreviewDialog(self, self.db.get_product(ids[0]), profiles).exec()
+        product = self.db.get_product(ids[0])
+        load = None
+        if product.remote_id:
+            ctl = getattr(self.main, "account", None)
+            if ctl is None or not ctl.logged_in:
+                QMessageBox.information(self, "Xem thử ảnh", "Cần đăng nhập tài khoản để tải ảnh từ kho.")
+                return
+            client, limits = ctl.client, ctl.limits
+
+            def load(cancelled):
+                return library.prepare(client, product, limits, cancelled=cancelled, with_video=False).plan
+
+        ImagePreviewDialog(self, product, profiles, load).exec()

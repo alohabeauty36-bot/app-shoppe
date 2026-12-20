@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.17.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.18.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -32,6 +32,34 @@ Cột trái → **Cập nhật**. App kiểm tra GitHub, cho xem bản mới có
 - Bản 0.6.0 trở về trước chưa có nút này: tải ZIP 0.7.0 về giải nén đè lên thư mục app **một lần** (giữ nguyên thư mục `data` và `.runtime`), từ đó về sau chỉ cần bấm nút.
 
 Lần đầu mở app trên Windows, app hỏi một lần có tạo **biểu tượng App Shoppe ngoài Desktop** không (làm lại ở **Giới thiệu → Tạo lối tắt ngoài Desktop**).
+
+## Bản thương mại: đăng nhập, gói Thường / VIP, kho sản phẩm (từ 0.18.0)
+
+Chức năng này **mặc định tắt**: dòng `API_URL` trong `app_shoppe/config.py` để trống thì app chạy như trước, không hỏi đăng nhập. Điền địa chỉ máy chủ của bạn vào thì app bắt đăng nhập. Các API máy chủ cần có: xem [docs/API.md](docs/API.md).
+
+| | Gói Thường | Gói VIP |
+|---|---|---|
+| Số shop | 3 (máy chủ đổi được theo từng tài khoản) | Không giới hạn |
+| Kho sản phẩm | 9 ảnh, 1-2 video mỗi sản phẩm | Không giới hạn ảnh, video |
+| Tên, mô tả | 1 bộ cho mọi shop | Nhiều bộ theo từng đợt, mỗi shop một bộ |
+| Chức năng còn lại | Đủ | Đủ |
+
+- **Trang đăng nhập** hiện trước cửa sổ chính. Tích "Nhớ đăng nhập" thì lần sau vào thẳng; phiên được mã hóa trên máy. Trang có **mã máy** để khách đọc cho bạn khi cần đổi máy.
+- **Ô tài khoản** ở thanh bên: tên, gói, số ngày còn lại. Bấm vào để xem giới hạn, kiểm tra lại, đăng xuất.
+- App hỏi lại máy chủ mỗi 30 phút. Tài khoản bị khóa hoặc hết hạn thì app đưa về trang đăng nhập; lượt đang đăng dở vẫn chạy xong, lượt chờ đến giờ được giữ lại.
+- Mất mạng hoặc máy chủ lỗi: dùng tạm được 24 giờ kể từ lần kiểm tra gần nhất.
+- **Vượt số shop** (vd hạ từ VIP xuống Thường): các shop thêm trước được dùng, shop còn lại ghi "Ngoài gói", không bị xóa.
+- **Đồng bộ kho** (trang Sản phẩm, cạnh ô tìm kiếm): lấy sản phẩm bạn chia sẻ cho tài khoản. Cột ảnh ghi "Kho". Ảnh, video chỉ tải từ Google Drive khi đăng, giữ tạm trong `data/media_cache` (tối đa khoảng 3 GB, tự dọn).
+- Khách sửa được giá, kho hàng, SKU, ngành hàng của sản phẩm kho; đồng bộ không ghi đè.
+
+**Chạy thử không cần máy chủ thật:** mở cmd trong thư mục app, chạy `.runtime\venv\Scripts\python.exe tools\mock_api.py`. Mở cmd thứ hai: `set APP_SHOPPE_API=http://127.0.0.1:8787/v1` rồi `RUN.bat`. Tài khoản mẫu `thuong`, `vip`, `hethan`, `khoa`, mật khẩu `demo1234`. Ảnh và video mẫu là file giả, đừng đăng lên shop thật.
+
+**Trước khi giao cho khách:**
+1. Điền `API_URL`, đẩy tag `v...` để GitHub đóng gói .exe. Chỉ giao file .exe, không giao mã nguồn.
+2. Làm API `GET /app/latest` để nút Cập nhật của bản .exe lấy bản mới từ máy chủ của bạn.
+3. Chuyển repo sang riêng tư. Sau đó nút Cập nhật của bản chạy bằng RUN.bat không dùng được nữa, cập nhật bằng `git pull`.
+
+Giới hạn cần biết: app Python đóng gói .exe vẫn có thể bị người rành kỹ thuật sửa. Thứ chặn được thật là máy chủ, nên máy chủ chỉ gửi đúng số ảnh, video, nội dung của từng gói.
 
 ## Tính năng bản 1
 
@@ -351,6 +379,9 @@ app_shoppe/
   browser.py        BrowserManager: mở/đóng trình duyệt bằng Playwright (luồng nền asyncio)
   secret.py         mã hóa mật khẩu (DPAPI)
   csv_io.py         nhập/xuất CSV
+  config.py         địa chỉ máy chủ tài khoản (trống = chế độ nội bộ)
+  account.py        tài khoản: gọi API, gói Thường / VIP, nhớ phiên, dùng tạm khi mất mạng
+  library.py        Kho sản phẩm: đồng bộ, tải ảnh / video từ Google Drive, bộ nhớ tạm
   learn.py          học cách điền form từ file ghi thao tác của extension
   products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước/ngành hàng, kiểm tra
   pacing.py         đăng theo nhịp: xếp lịch theo hạn mức / ngày, nghỉ ngẫu nhiên, khung giờ
@@ -372,6 +403,10 @@ app_shoppe/
   gui/shop_status.py     cửa sổ Theo shop: sản phẩm đã/chưa đăng trên từng shop, xuất Excel
   gui/health_tab.py      trang Sức khỏe shop, kiểm tra hàng loạt trên Shopee
   gui/notifier.py        gửi tin Telegram theo sự kiện (đợt đăng xong, lỗi, sức khỏe, tóm tắt ngày)
+  gui/login.py           trang đăng nhập, hộp thoại Tài khoản
+  gui/library_dialogs.py cửa sổ xem sản phẩm từ kho
+docs/API.md         tài liệu API cho máy chủ
+tools/mock_api.py   máy chủ giả lập để chạy thử
 chrome-extension/   extension Chrome ghi thao tác (Manifest V3)
 tests/              pytest
 ```

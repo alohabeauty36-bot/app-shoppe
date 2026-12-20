@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import images as imgs
+from . import library
 from . import paths
 from . import shop_check
 from .products import category_matches, normalize_category, split_category
@@ -235,6 +236,9 @@ class PostPayload:
     video_folder: str = ""
     # Ngành hàng đã lưu trong sản phẩm ("Cấp 1 > Cấp 2 > Cấp 3"); trống = để Shopee gợi ý / bạn chọn
     category: str = ""
+    # Sản phẩm từ Kho: hàm tải ảnh + video lúc tới bước chuẩn bị, (progress, cancelled) -> library.CloudMedia
+    media_loader: Callable | None = None
+    video_note: str = ""        # kho có video nhưng không dùng được
 
 
 @dataclass
@@ -459,6 +463,8 @@ HINT_DIMS_ORDER = ("Các ô kích thước không ghi rõ ô nào là Rộng/Dà
                    "Kích thước - Rộng/Dài/Cao.")
 HINT_PREPARE = ("Kiểm tra thư mục ảnh đại diện / thư mục ảnh sản phẩm (cần ít nhất 8 ảnh khác ảnh đại diện) "
                 "và file khung của shop, rồi bấm \"Đăng lại\".")
+HINT_LIBRARY = ("Kiểm tra mạng rồi bấm \"Đăng lại\". Vẫn lỗi: báo người quản lý kho xem lại ảnh của sản phẩm "
+                "(file Google Drive phải chia sẻ \"Bất kỳ ai có đường liên kết\").")
 HINT_FRAME = "Xem ảnh đã chuẩn bị trong data/post_images. Nếu khung che ảnh hoặc bị méo, đổi file khung ở hộp thoại Sửa shop."
 HINT_IMAGE_COUNT = ("Shopee phải có đủ {n} ảnh. Bấm \"Xem tab\", tải bù ảnh còn thiếu (ảnh đã chuẩn bị nằm trong "
                     "data/post_images) hoặc chờ ảnh tải xong rồi mới bấm Lưu.")
@@ -1634,6 +1640,22 @@ class ShopeePoster:
         problems = 0
         cat_state = "none"     # ok: app đã chọn đúng ngành hàng đã lưu | failed: không chọn được | none
         expected = len(p.images)
+        if p.media_loader is not None:
+            self.report(job, JOB_FILLING, "Tải ảnh, video từ kho")
+            self.step(job, "prepare", STEP_RUNNING, "Đang tải ảnh từ kho")
+            try:
+                media = await loop.run_in_executor(
+                    None, p.media_loader, lambda text: self.step(job, "prepare", STEP_RUNNING, text),
+                    lambda: job in self._cancelled)
+            except library.Cancelled:
+                self.report(job, JOB_CANCELLED, "Đã hủy")
+                return
+            except Exception as exc:  # noqa: BLE001
+                self.step(job, "prepare", STEP_ERROR, str(exc), HINT_LIBRARY)
+                self.step(job, "images", STEP_SKIP, "Chưa có ảnh để tải")
+                self.report(job, JOB_ERROR, "Không tải được ảnh từ kho: " + str(exc)[:200])
+                return
+            p.image_plan, p.video, p.video_note = media.plan, media.video, media.video_note
         if p.image_plan is not None:
             # Chọn sẵn 1 ảnh đại diện + 8 ảnh; cắt 1:1, gắn khung shop, nén ≤2MB.
             self.report(job, JOB_FILLING, "Chuẩn bị 9 ảnh")
@@ -1712,12 +1734,15 @@ class ShopeePoster:
             else:
                 problems += 1
                 self.step(job, "video", STEP_WARN, msg, HINT_VIDEO, await self.screenshot(page, job, "video"))
+        elif p.video_note:
+            problems += 1
+            self.step(job, "video", STEP_WARN, p.video_note, HINT_VIDEO)
         elif p.video_folder:
             problems += 1
             self.step(job, "video", STEP_WARN, "Thư mục video không có video MP4 hợp lệ (≤30MB, 10-60 giây)",
                       HINT_VIDEO)
         else:
-            self.step(job, "video", STEP_SKIP, "Sản phẩm không có thư mục video")
+            self.step(job, "video", STEP_SKIP, "Sản phẩm không có video")
 
         # Các ô chỉ hiện sau khi chọn ngành hàng.
         pending: dict[str, object] = {}

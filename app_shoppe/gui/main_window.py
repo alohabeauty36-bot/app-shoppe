@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, __version__, csv_io, paths, updater
+from .. import APP_NAME, __version__, config, csv_io, library, paths, updater
+from ..account import PLAN_VIP, UNLIMITED, Limits
 from ..backup import backup
 from ..browser import CHANNEL_LABELS, BrowserError, BrowserManager
 from ..db import Database, Profile, duplicate_ip_ids, find_duplicate_proxies
@@ -59,10 +60,13 @@ class _Signals(QObject):
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, db: Database, after_update: bool = False):
+    def __init__(self, db: Database, after_update: bool = False, account=None):
         super().__init__()
         self.db = db
+        self.account = account      # login.AccountController, None = chế độ nội bộ không đăng nhập
+        self.account_locked = False
         self._force_quit = False
+        self._login_open = False
         self.update_info: updater.UpdateInfo | None = None
         self.signals = _Signals()
         self.signals.check_done.connect(self._on_check_done)
@@ -234,8 +238,112 @@ class MainWindow(QMainWindow):
         self.tabs.add_system_button("Cài đặt", "settings", self.open_settings)
         self.tabs.add_system_button("Giới thiệu", "info", self.open_about)
         self.tabs.version_label.setText(f"Phiên bản {__version__}")
+        self.account_card = None
+        if self.account is not None:
+            self.account_card = self.tabs.add_account_card(self.open_account)
+            self.account.changed.connect(self._on_account_changed)
+            self.account.locked.connect(self._on_account_locked)
+            self._show_account()
         self.setCentralWidget(self.tabs)
         self.statusBar().setSizeGripEnabled(False)
+
+    # ================================================================== tài khoản, gói
+    @property
+    def limits(self) -> Limits:
+        return self.account.limits if self.account is not None else UNLIMITED
+
+    def allowed_profile_ids(self) -> set[int]:
+        """Shop dùng được theo gói: các shop thêm trước được giữ, phần vượt gói bị khóa (không xóa)."""
+        ids = sorted(self.profiles)
+        return set(ids if self.limits.max_shops is None else ids[:self.limits.max_shops])
+
+    def shop_block_reason(self, pid: int) -> str:
+        if self.account_locked:
+            return "Cần đăng nhập lại tài khoản phần mềm"
+        if pid in self.profiles and pid not in self.allowed_profile_ids():
+            return f"Shop vượt quá {self.limits.max_shops} shop của gói {self.account.account.plan_name}"
+        return ""
+
+    def _room_for_shops(self, wanted: int) -> int:
+        """Số shop được thêm (tối đa ``wanted``); hết chỗ thì báo."""
+        cap = self.limits.max_shops
+        room = wanted if cap is None else max(0, min(wanted, cap - len(self.profiles)))
+        if room == 0 and wanted:
+            QMessageBox.information(
+                self, "Đủ số shop của gói",
+                f"Gói {self.account.account.plan_name} quản lý tối đa {cap} shop, bạn đang có "
+                f"{len(self.profiles)}.\n{config.RENEW_TEXT}")
+        return room
+
+    def media_loader(self, product, frame: str):
+        """Hàm tải ảnh, video của một sản phẩm kho (chạy ở luồng nền khi đăng)."""
+        if self.account is None or not self.account.logged_in:
+            return None
+        client, limits = self.account.client, self.limits
+        return lambda progress, cancelled: library.prepare(client, product, limits, frame, progress, cancelled)
+
+    def _show_account(self) -> None:
+        from .login import account_summary
+
+        a = self.account.account
+        if a is not None:
+            text, warn = account_summary(self.account)
+            self.account_card.set_account(a.display_name, a.plan_name, text, a.plan == PLAN_VIP, warn)
+
+    def _on_account_changed(self) -> None:
+        self._show_account()
+        self.schedule_refresh()
+
+    def open_account(self) -> None:
+        from .login import AccountDialog
+
+        dlg = AccountDialog(self, self.account, len(self.profiles))
+        dlg.logout_requested.connect(self.logout)
+        dlg.exec()
+
+    def logout(self) -> None:
+        active = self.posting.active_count()
+        if active:
+            QMessageBox.warning(self, "Đang đăng sản phẩm",
+                                f"Còn {active} lượt đăng chưa xong. Chờ xong hoặc hủy rồi đăng xuất.")
+            return
+        ok, _ = ask_yes_no(self, "Đăng xuất", "Đăng xuất khỏi phần mềm?\n"
+                                              "Shop, sản phẩm và lịch đăng trên máy được giữ nguyên.")
+        if ok:
+            self.account.logout()
+            self._login_again("")
+
+    def _on_account_locked(self, message: str) -> None:
+        log.info("Tài khoản bị khóa trong app: %s", message)
+        # Hiện trang đăng nhập ở lượt sau của vòng lặp, sau khi hộp thoại Tài khoản (nếu có) đã đóng
+        self.account_locked = True
+        QTimer.singleShot(0, lambda: self._login_again(message))
+
+    def _login_again(self, message: str) -> None:
+        """Chờ đăng nhập lại (tự đăng xuất thì ẩn cửa sổ chính). Đóng trang đăng nhập = thoát app."""
+        from .login import LoginDialog
+
+        if self._login_open:
+            return
+        self._login_open = True
+        self.account_locked = True
+        app = QApplication.instance()
+        quit_on_close = app.quitOnLastWindowClosed()
+        app.setQuitOnLastWindowClosed(False)
+        if not message:
+            self.hide()
+        try:
+            ok = LoginDialog(self.account, message, auto_resume=False).exec()
+        finally:
+            self._login_open = False
+            app.setQuitOnLastWindowClosed(quit_on_close)
+        if not ok:
+            self.force_quit()
+            return
+        self.account_locked = False
+        self.show()
+        self.products_tab.refresh()
+        QTimer.singleShot(0, self.posting.tick)
 
     def _context_menu(self, pos) -> None:
         if not self.selected_ids():
@@ -358,7 +466,12 @@ class MainWindow(QMainWindow):
 
         # Cột trình duyệt
         is_open = self.browser.is_open(p.id)
-        if is_open:
+        blocked = "" if is_open else self.shop_block_reason(p.id)
+        if blocked:
+            browser = item("Ngoài gói")
+            theme.set_pill(browser, "warning")
+            browser.setToolTip(blocked)
+        elif is_open:
             browser = item("● Đang mở")
             theme.set_pill(browser, "success")
         elif p.id in self.preparing or self.browser.is_busy(p.id):
@@ -446,6 +559,8 @@ class MainWindow(QMainWindow):
 
     # ================================================================== thêm/sửa/xóa
     def add_profile(self) -> None:
+        if not self._room_for_shops(1):
+            return
         dlg = ProfileDialog(self, self.db, None, list(self.profiles.values()))
         if dlg.exec() and dlg.result_profile:
             p = self.db.add_profile(dlg.result_profile)
@@ -562,6 +677,10 @@ class MainWindow(QMainWindow):
         """
         already = [i for i in requested if self.browser.is_open(i) or self.is_opening(i)]
         ids = [i for i in requested if i in self.profiles and i not in already]
+        blocked = [i for i in ids if self.shop_block_reason(i)]
+        if blocked:
+            ids = [i for i in ids if i not in blocked]
+            self.status(f"Không mở {self.profiles[blocked[0]].name}: {self.shop_block_reason(blocked[0])}", 15000)
         if not ids:
             return already
         no_proxy = [i for i in ids if self.profiles[i].proxy is None]
@@ -700,7 +819,14 @@ class MainWindow(QMainWindow):
         if not result.profiles:
             QMessageBox.warning(self, "Không có dữ liệu", "\n".join(result.errors) or "Không có dòng nào.")
             return
-        msg = f"Sẽ thêm {len(result.profiles)} profile."
+        room = self._room_for_shops(len(result.profiles))
+        if not room:
+            return
+        msg = f"Sẽ thêm {room} profile."
+        if room < len(result.profiles):
+            msg += (f"\nFile có {len(result.profiles)} profile, gói hiện tại chỉ còn chỗ cho {room} "
+                    "nên app lấy các dòng đầu.")
+            result.profiles = result.profiles[:room]
         if result.errors:
             msg += f"\n\nBỏ qua {len(result.errors)} dòng lỗi:\n" + "\n".join(result.errors[:10])
             if len(result.errors) > 10:
@@ -790,6 +916,7 @@ class MainWindow(QMainWindow):
     def _cleanup_update_files(self) -> None:
         try:
             updater.cleanup_downloads()
+            library.prune_cache()
         except OSError:
             log.debug("Không dọn được thư mục cập nhật", exc_info=True)
 

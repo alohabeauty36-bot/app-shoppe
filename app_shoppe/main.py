@@ -9,7 +9,7 @@ from logging.handlers import RotatingFileHandler
 from PySide6.QtCore import QLockFile
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from . import APP_NAME, __version__, paths
+from . import APP_NAME, __version__, config, paths
 from .db import Database
 
 
@@ -86,9 +86,24 @@ def main() -> int:
     from .gui.main_window import MainWindow
 
     db = Database(paths.db_path())
-    window = MainWindow(db, after_update=after_update)
-    window.show()
     try:
+        account = None
+        try:
+            commercial = config.is_commercial()
+        except config.ConfigError as exc:
+            QMessageBox.critical(None, APP_NAME, str(exc))
+            return 1
+        if commercial:
+            from .gui.login import AccountController, LoginDialog
+
+            account = AccountController(db)
+            # Đóng trang đăng nhập = thoát app, không mở cửa sổ chính
+            app.setQuitOnLastWindowClosed(False)
+            if not LoginDialog(account).exec():
+                return 0
+            app.setQuitOnLastWindowClosed(True)
+        window = MainWindow(db, after_update=after_update, account=account)
+        window.show()
         return app.exec()
     finally:
         db.close()

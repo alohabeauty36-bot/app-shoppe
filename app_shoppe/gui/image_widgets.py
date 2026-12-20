@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import html
 import random
 import tempfile
+import threading
+from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -113,9 +116,16 @@ class FrameField(QWidget):
 class ImagePreviewDialog(QDialog):
     """Xem thử 9 ảnh của một sản phẩm sau khi cắt 1:1 và gắn khung của một shop."""
 
-    def __init__(self, parent, product: Product, profiles: list[Profile]):
+    _loaded = Signal(object, str)
+
+    def __init__(self, parent, product: Product, profiles: list[Profile], load_plan=None):
+        """load_plan: sản phẩm từ kho, hàm (cancelled) -> ImagePlan chạy ở luồng nền để tải ảnh về."""
         super().__init__(parent)
         self.product = product
+        self._load_plan = load_plan
+        self._plan = None
+        self._stop = False
+        self._loaded.connect(self._on_loaded)
         self.profiles = profiles
         self.setWindowTitle(f"Xem thử ảnh - {product.name}")
         self.resize(820, 760)
@@ -124,8 +134,8 @@ class ImagePreviewDialog(QDialog):
         for p in profiles:
             self.shop.addItem(f"{p.name}" + ("" if p.frame_path else " - chưa có khung"), p.frame_path)
         self.shop.currentIndexChanged.connect(self.render)
-        again = QPushButton("🎲 Chọn ngẫu nhiên lại")
-        again.clicked.connect(self.render)
+        self.again = again = QPushButton("🎲 Chọn ngẫu nhiên lại")
+        again.clicked.connect(self._pick_again)
         top = QHBoxLayout()
         top.addWidget(QLabel("Khung của shop:"))
         top.addWidget(self.shop, 1)
@@ -150,18 +160,58 @@ class ImagePreviewDialog(QDialog):
         layout.addLayout(self.grid)
         layout.addWidget(buttons)
         self._tmp = tempfile.TemporaryDirectory(prefix="appshoppe_xemthu_")
+        self._pick_again()
+
+    def _pick_again(self) -> None:
+        self._plan = None
+        if self._load_plan is None:
+            self.render()
+            return
+        for c in self.cells:
+            c.clear()
+        self.info.setText("Đang tải ảnh từ kho...")
+        self.again.setEnabled(False)
+
+        def work():
+            try:
+                plan, error = self._load_plan(lambda: self._stop), ""
+            except Exception as exc:  # noqa: BLE001
+                plan, error = None, str(exc) or "Đã hủy"
+            try:
+                self._loaded.emit(plan, error)
+            except RuntimeError:    # cửa sổ đã đóng
+                pass
+
+        threading.Thread(target=work, daemon=True, name="library-preview").start()
+
+    def _on_loaded(self, plan, error: str) -> None:
+        if self._stop:
+            return
+        self.again.setEnabled(True)
+        if error:
+            self.info.setText(f"<b style='color:#c62828'>{html.escape(error)}</b>")
+            return
+        self._plan = plan
         self.render()
 
+    def _current_plan(self, frame: str) -> imgs.ImagePlan:
+        if self._load_plan is None:
+            return imgs.pick_images(self.product.cover_folder, self.product.image_folder, random.Random(), frame)
+        return replace(self._plan, frame=frame)
+
     def done(self, result: int) -> None:
+        self._stop = True
         self._tmp.cleanup()
         super().done(result)
 
     def render(self) -> None:
+        if self._load_plan is not None and self._plan is None:
+            return      # đang tải ảnh từ kho
         for c in self.cells:
             c.clear()
         frame = imgs.frame_file(self.shop.currentData() or "")
         try:
-            plan = imgs.pick_images(self.product.cover_folder, self.product.image_folder, random.Random(), frame)
+            plan = self._current_plan(frame)
         except imgs.ImageError as exc:
             self.info.setText(f"<b style='color:#c62828'>{exc}</b>")
             return

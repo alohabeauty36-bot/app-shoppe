@@ -202,6 +202,41 @@ class NavButton(QPushButton):
         self._place()
 
 
+class AccountCard(QPushButton):
+    """Tên tài khoản, gói và hạn dùng ở thanh bên; bấm để mở hộp thoại Tài khoản."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("AccountCard")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAutoDefault(False)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 9, 12, 9)
+        lay.setSpacing(4)
+        top = QHBoxLayout()
+        top.setSpacing(6)
+        self.name = QLabel()
+        self.name.setObjectName("AccountName")
+        self.plan = QLabel()
+        self.plan.setObjectName("PlanBadge")
+        top.addWidget(self.name, 1)
+        top.addWidget(self.plan)
+        self.info = QLabel()
+        self.info.setObjectName("AccountInfo")
+        lay.addLayout(top)
+        lay.addWidget(self.info)
+        for w in (self.name, self.plan, self.info):
+            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+
+    def set_account(self, name: str, plan: str, info: str, vip: bool, warn: bool) -> None:
+        self.setToolTip(f"{name} - gói {plan}\n{info}\nBấm để xem tài khoản")
+        self.name.setText(self.name.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, 112))
+        self.plan.setText(plan)
+        self.info.setText(info)
+        theme.set_kind(self.plan, "kind", "vip" if vip else "normal")
+        theme.set_kind(self.info, "kind", "warn" if warn else "normal")
+
+
 class SideNav(QWidget):
     """Thanh điều hướng bên trái + vùng trang. Giữ các hàm giống QTabWidget mà code cũ dùng."""
 
@@ -236,6 +271,8 @@ class SideNav(QWidget):
         brand.addLayout(names, 1)
         side.addLayout(brand)
         side.addSpacing(14)
+        self._brand_end = side.count()
+        self._side = side
 
         sec = QLabel("CHỨC NĂNG")
         sec.setObjectName("SideSection")
@@ -309,6 +346,13 @@ class SideNav(QWidget):
         if index == 0:
             self.setCurrentIndex(0)
         return index
+
+    def add_account_card(self, slot) -> AccountCard:
+        """Ô tài khoản dưới logo (bản có đăng nhập)."""
+        card = AccountCard()
+        card.clicked.connect(slot)
+        self._side.insertWidget(self._brand_end, card)
+        return card
 
     def add_system_button(self, text: str, icon_name: str, slot) -> NavButton:
         btn = NavButton(text, icon_name, checkable=False)

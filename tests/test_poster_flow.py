@@ -31,7 +31,8 @@ async def _launch(p):
 
 async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, plan=None, extra=None,
                     brand: str = "", attributes: dict | None = None, cert: tuple | None = None,
-                    video: str = "", video_folder: str = "", category: str = "", learned: list | None = None):
+                    video: str = "", video_folder: str = "", category: str = "", learned: list | None = None,
+                    loader=None):
     from playwright.async_api import async_playwright
 
     html = FIXTURE.read_text(encoding="utf-8")
@@ -53,6 +54,8 @@ async def _run_flow(tmp_path, query: str, auto_save: bool, user_saves: bool, pla
         payload.cert_number, payload.cert_files = cert[0], list(cert[1])
     if plan is not None:
         payload.images, payload.image_plan = [], plan
+    if loader is not None:
+        payload.images, payload.media_loader = [], loader
     reports, steps, history = [], {}, []
 
     def on_step(job, key, status, detail, hint, shot):
@@ -383,3 +386,44 @@ def test_learns_shopee_suggestion_when_product_has_no_category(tmp_path):
     reports, steps, history, saved, learned, extra = _cat_run(tmp_path, "")
     assert learned == [("category", "Thực phẩm và đồ uống > Đồ uống > Trà thảo mộc")]
     assert "nhớ" in [d for k, s, d in history if k == "category"][0]
+
+
+def test_library_media_loaded_during_post(tmp_path):
+    """Sản phẩm từ kho: ảnh + video tải về ở bước chuẩn bị rồi đăng như bình thường."""
+    from PIL import Image
+
+    from app_shoppe.images import ImagePlan
+    from app_shoppe.library import CloudMedia
+
+    files = []
+    for i in range(9):
+        f = tmp_path / f"kho{i}.jpg"
+        Image.new("RGB", (900, 900), (20 * i, 100, 150)).save(f)
+        files.append(str(f))
+
+    def loader(progress, cancelled):
+        progress("Đang tải ảnh từ kho (5/9)")
+        assert not cancelled()
+        return CloudMedia(ImagePlan(files[0], files[1:], from_library=True), video_note="Video trong kho bị lỗi")
+
+    extra = {}
+    reports, steps, history, saved = asyncio.run(
+        _run_flow(tmp_path, "?no_required_attrs=1", auto_save=False, user_saves=True, loader=loader, extra=extra))
+    assert ("prepare", "Đang làm", "Đang tải ảnh từ kho (5/9)") in history
+    assert steps["prepare"][0] == STEP_OK and "Ảnh từ kho" in steps["prepare"][1]
+    assert steps["images"][0] == STEP_OK, steps["images"]
+    assert any(k == "video" and s == STEP_WARN and "bị lỗi" in d for k, s, d in history)
+    assert reports[-1][0] == JOB_SAVED
+
+
+def test_library_media_error_stops_post(tmp_path):
+    from app_shoppe.db import JOB_ERROR, STEP_ERROR
+    from app_shoppe.library import MediaError
+
+    def loader(progress, cancelled):
+        raise MediaError("anh1.jpg chưa chia sẻ công khai")
+
+    reports, steps, _, saved = asyncio.run(
+        _run_flow(tmp_path, "", auto_save=True, user_saves=False, loader=loader))
+    assert steps["prepare"] == (STEP_ERROR, "anh1.jpg chưa chia sẻ công khai") and saved is None
+    assert reports[-1][0] == JOB_ERROR

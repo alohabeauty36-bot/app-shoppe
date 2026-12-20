@@ -11,12 +11,13 @@ import logging
 import random
 import uuid
 from concurrent.futures import Future
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from datetime import date, datetime, timedelta
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .. import pacing, variants
+from ..account import UNLIMITED
 from ..db import (
     JOB_ACTIVE,
     JOB_CANCELLED,
@@ -92,17 +93,21 @@ def _counts_and_last(times: list[datetime]) -> tuple[dict[date, int], datetime |
 
 def build_payload(job_id: int, product: Product, default_price: int | None,
                   default_stock: int | None, frame: str = "", profile_id: int = 0,
-                  variation: variants.Variation | None = None) -> PostPayload:
+                  variation: variants.Variation | None = None, media_loader=None) -> PostPayload:
     """Mỗi lượt (mỗi shop) chọn ngẫu nhiên ảnh riêng: 1 ảnh đại diện + 8 ảnh khác, gắn khung của shop.
 
     Tên / mô tả / giá theo cách viết của shop đó (mẫu {a|b}, đảo dòng gạch đầu dòng, giá chênh).
+    media_loader: sản phẩm từ Kho, ảnh và video chỉ tải khi lượt chạy tới bước chuẩn bị ảnh.
     """
-    plan = pick_images(product.cover_folder, product.image_folder, frame=frame_file(frame))
+    plan = None
+    if media_loader is None:
+        plan = pick_images(product.cover_folder, product.image_folder, frame=frame_file(frame))
+    name, description = variants.product_content(product, profile_id, variation)
     price = product.price if product.price else default_price
     return PostPayload(
         job_id=job_id,
-        name=variants.name_for(product.name, product.id, profile_id, variation),
-        description=variants.description_for(product.full_description(), product.id, profile_id, variation),
+        name=name,
+        description=description,
         images=[],
         image_plan=plan,
         price=variants.price_for(price, product.id, profile_id, variation),
@@ -113,9 +118,10 @@ def build_payload(job_id: int, product: Product, default_price: int | None,
         attributes=product.shopee_attributes(),
         cert_number=product.cert_number.strip(),
         cert_files=[str(f) for f in product.certificate_files()],
-        video=str(pick_video(product.video_folder) or ""),
-        video_folder=product.video_folder.strip(),
+        video="" if media_loader else str(pick_video(product.video_folder) or ""),
+        video_folder="" if media_loader else product.video_folder.strip(),
         category=product.category.strip(),
+        media_loader=media_loader,
     )
 
 
@@ -156,10 +162,25 @@ class PostingController(QObject):
         self.timer.start()
         QTimer.singleShot(3000, self.tick)
 
+    # ------------------------------------------------------------------ giới hạn theo gói
+    def _plan_variation(self, var: variants.Variation | None) -> variants.Variation:
+        """Gói không có "nhiều tên, mô tả": mọi shop dùng bộ nội dung / cách viết đầu tiên."""
+        var = var or variants.Variation()
+        if getattr(self.main, "limits", UNLIMITED).multi_content:
+            return var
+        return replace(var, spin=False)
+
+    def _blocked(self, pid: int) -> str:
+        """Lý do shop không được đăng theo tài khoản hiện tại, '' = được."""
+        check = getattr(self.main, "shop_block_reason", None)
+        return check(pid) if check else ""
+
     # ------------------------------------------------------------------ bắt đầu
     def start(self, req: PostRequest, batch: str = "") -> tuple[int, int]:
         """Tạo các lượt đăng. Trả về (số lượt tạo, số lượt bỏ qua vì đã đăng / đã có trong lịch chờ)."""
         self.last_batch = batch or uuid.uuid4().hex[:12]
+        req = replace(req, profile_ids=[i for i in req.profile_ids if not self._blocked(i)],
+                      variation=self._plan_variation(req.variation))
         if req.pace is not None:
             return self._schedule(req)
         cfg = load_config()
@@ -176,7 +197,7 @@ class PostingController(QObject):
                     skipped += 1
                     continue
                 job_id = self.db.create_job(product.id, pid,
-                                            variants.name_for(product.name, product.id, pid, req.variation),
+                                            variants.product_content(product, pid, req.variation)[0],
                                             profile.name, batch=self.last_batch)
                 self.db.init_steps(job_id)
                 created += 1
@@ -196,8 +217,9 @@ class PostingController(QObject):
         """Chuẩn bị và giao lượt cho trình duyệt. Trả về True nếu cần mở profile trước."""
         profile = self.main.profiles[pid]
         try:
+            loader = self._media_loader(product, profile.frame_path) if product.remote_id else None
             payload = build_payload(job_id, product, price, stock, profile.frame_path, profile_id=pid,
-                                    variation=variation)
+                                    variation=variation, media_loader=loader)
         except ImageError as exc:
             self.job_changed.emit(job_id)
             self._set_step(job_id, "prepare", STEP_ERROR, str(exc),
@@ -212,6 +234,13 @@ class PostingController(QObject):
         self._set(job_id, JOB_OPENING, "Đang mở profile")
         self._set_step(job_id, "open", STEP_RUNNING, "Đang mở trình duyệt của shop")
         return True
+
+    def _media_loader(self, product: Product, frame: str):
+        make = getattr(self.main, "media_loader", None)
+        loader = make(product, frame_file(frame)) if make else None
+        if loader is None:
+            raise ImageError("Sản phẩm từ Kho chỉ đăng được khi đã đăng nhập tài khoản")
+        return loader
 
     # ------------------------------------------------------------------ đăng theo nhịp
     def _history(self, pid: int, now: datetime) -> list[datetime]:
@@ -254,7 +283,7 @@ class PostingController(QObject):
             slots = pacing.plan(req.pace, now, len(items), counts, last, self.rng)
             for product, at in zip(items, slots):
                 job_id = self.db.create_job(product.id, pid,
-                                            variants.name_for(product.name, product.id, pid, req.variation),
+                                            variants.product_content(product, pid, req.variation)[0],
                                             profile.name, scheduled_at=pacing.fmt_time(at), options=info,
                                             batch=self.last_batch,
                                             message=f"Dự kiến chạy lúc {pacing.when_text(at, now)}")
@@ -267,6 +296,8 @@ class PostingController(QObject):
 
     def tick(self) -> None:
         """Chạy các lượt "Chờ đến giờ" đã tới giờ (mỗi shop tối đa 1 lượt mỗi lần, có kiểm tra lại nhịp)."""
+        if getattr(self.main, "account_locked", False):
+            return      # chờ đăng nhập lại; các lượt vẫn giữ trong lịch
         now = datetime.now()
         due = self.db.due_scheduled_jobs(pacing.fmt_time(now))
         if not due:
@@ -300,6 +331,8 @@ class PostingController(QObject):
             problem = "Sản phẩm đã bị xóa"
         elif pid not in self.main.profiles:
             problem = "Shop đã bị xóa"
+        else:
+            problem = self._blocked(pid)
         if problem:
             self._set(job_id, JOB_ERROR, problem)
             return
@@ -308,9 +341,13 @@ class PostingController(QObject):
             self._skip_steps(job_id, "Không chạy: sản phẩm đã có trên shop")
             self.job_changed.emit(job_id)
             return
+        variation = self._plan_variation(info["variation"])
+        name = variants.product_content(product, pid, variation)[0]
+        if name != row["product_name"]:     # sản phẩm đã đổi tên (hoặc kho sang đợt mới) sau khi xếp lịch
+            self.db.set_job_product_name(job_id, name)
         self.db.mark_started(job_id, "Đến giờ chạy")
         need_open = self._launch(job_id, product, pid, info.get("price"), info.get("stock"), info["opts"],
-                                 load_config(), info["variation"])
+                                 load_config(), variation)
         self.job_changed.emit(job_id)
         if need_open:
             accepted = self.main.open_ids([pid], interactive=False, allow_no_proxy=bool(info.get("allow_no_proxy")))
@@ -486,6 +523,9 @@ class PostingController(QObject):
                 continue
             if row["profile_id"] not in self.main.profiles:
                 skipped.append(f"#{job_id}: shop đã bị xóa")
+                continue
+            if self._blocked(row["profile_id"]):
+                skipped.append(f"#{job_id}: {self._blocked(row['profile_id'])}")
                 continue
             n, _ = self.start(PostRequest([product], [row["profile_id"]], price, stock, opts,
                                           skip_already_saved=False, variation=variation_from_settings(self.db)),

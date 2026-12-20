@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from .. import APP_NAME, __version__, paths, updater
+from .. import APP_NAME, __version__, config, paths, updater
 from . import theme
 
 log = logging.getLogger(__name__)
@@ -193,7 +193,7 @@ class UpdateDialog(QDialog):
     def start_check(self) -> None:
         if self._busy:
             return
-        self.status.setText("Đang kiểm tra bản mới trên GitHub...")
+        self.status.setText("Đang kiểm tra bản mới...")
         self.btn_check.setEnabled(False)
         self.btn_update.setEnabled(False)
         self.changes.setHtml(f"<p style='color:{theme.MUTED}'>Đang kiểm tra...</p>")
@@ -238,7 +238,8 @@ class UpdateDialog(QDialog):
         self.btn_check.setEnabled(True)
         self.status.setText("Không kiểm tra được bản mới.")
         self.changes.setHtml(f"<p style='color:{theme.PILLS['danger'][0]}'>{html.escape(message)}</p>"
-                             f"<p><a href='{updater.REPO_URL}'>Mở trang GitHub của app</a></p>")
+                             + ("" if config.is_commercial() else
+                                f"<p><a href='{updater.REPO_URL}'>Mở trang GitHub của app</a></p>"))
 
     # ---------------------------------------------------------------- cài
     def start_install(self) -> None:
@@ -367,9 +368,10 @@ class AboutDialog(QDialog):
         card.setObjectName("Card")
         g = QGridLayout(card)
         g.setContentsMargins(14, 10, 14, 10)
-        for row, (k, v) in enumerate((("Thư mục app", str(paths.app_dir())),
-                                       ("Dữ liệu", str(paths.data_dir())),
-                                       ("Mã nguồn", f"<a href='{updater.REPO_URL}'>{updater.REPO}</a>"))):
+        rows = [("Thư mục app", str(paths.app_dir())), ("Dữ liệu", str(paths.data_dir()))]
+        if not config.is_commercial():
+            rows.append(("Mã nguồn", f"<a href='{updater.REPO_URL}'>{updater.REPO}</a>"))
+        for row, (k, v) in enumerate(rows):
             lab = QLabel(k)
             lab.setObjectName("Muted")
             val = QLabel(v)

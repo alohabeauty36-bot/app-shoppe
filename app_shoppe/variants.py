@@ -280,3 +280,19 @@ def description_for(template: str, product_id: int, profile_id: int, var: Variat
 def price_for(price: int | None, product_id: int, profile_id: int, var: Variation | None) -> int | None:
     var = var or Variation()
     return vary_price(price, var.price_pct, var.price_round, rng_for(product_id, profile_id, "price"))
+
+
+# --------------------------------------------------------------------- theo sản phẩm
+def content_index(count: int, product_id: int, profile_id: int, var: Variation | None) -> int:
+    """Shop này dùng bộ tên / mô tả thứ mấy. Các shop liền nhau lần lượt dùng hết các bộ rồi mới lặp lại."""
+    var = var or Variation()
+    if count <= 1 or not var.spin:
+        return 0
+    return (product_id + profile_id) % count
+
+
+def product_content(product, profile_id: int, var: Variation | None) -> tuple[str, str]:
+    """(tên, mô tả) đăng lên một shop."""
+    rows = product.contents()
+    name, desc = rows[content_index(len(rows), product.id, profile_id, var)]
+    return name_for(name, product.id, profile_id, var), description_for(desc, product.id, profile_id, var)

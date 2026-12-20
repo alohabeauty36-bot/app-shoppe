@@ -1,0 +1,486 @@
+"""Trang đăng nhập, hộp thoại Tài khoản và bộ điều khiển phiên đăng nhập."""
+
+from __future__ import annotations
+
+import logging
+import threading
+
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QProgressBar,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .. import APP_NAME, __version__, config
+from ..account import (
+    UNLIMITED, USERNAME_KEY, Account, ApiClient, ApiError, Limits, PLAN_VIP, StoredSession, clear_session, device_id,
+    load_session, save_session, short_device_id, utcnow,
+)
+from . import theme
+
+log = logging.getLogger(__name__)
+REFRESH_MS = 30 * 60 * 1000     # kiểm tra lại tài khoản mỗi 30 phút khi app đang mở
+EXPIRY_WARN_DAYS = 7
+
+
+class AccountController(QObject):
+    """Giữ phiên đăng nhập. Gọi mạng ở luồng nền, báo kết quả về luồng giao diện."""
+
+    changed = Signal()          # thông tin tài khoản / gói vừa đổi
+    locked = Signal(str)        # mất quyền dùng (hết hạn, bị khóa, đăng nhập máy khác...)
+    _finished = Signal(object, object, object)
+
+    def __init__(self, db, client: ApiClient | None = None, parent=None):
+        super().__init__(parent)
+        self.db = db
+        self.client = client or ApiClient(config.api_url())
+        self.device = device_id(db)
+        self.account: Account | None = None
+        self.remember = True
+        self.verified_at = None
+        self.offline = False            # đang dùng tạm khi không nối được máy chủ
+        self._generation = 0            # bỏ kết quả về muộn của phiên đã đăng xuất
+        self._finished.connect(lambda cb, result, exc: cb(result, exc))
+        self.timer = QTimer(self)
+        self.timer.setInterval(REFRESH_MS)
+        self.timer.timeout.connect(self.refresh)
+
+    # ---------------------------------------------------------------- chung
+    @property
+    def logged_in(self) -> bool:
+        return self.account is not None
+
+    @property
+    def limits(self) -> Limits:
+        return self.account.limits if self.account else UNLIMITED
+
+    def run(self, fn, callback) -> None:
+        """Chạy fn ở luồng nền rồi gọi callback(kết quả, lỗi) ở luồng giao diện."""
+        def work():
+            try:
+                result, error = fn(), None
+            except ApiError as exc:
+                result, error = None, exc
+            except Exception as exc:  # noqa: BLE001
+                log.exception("Lỗi khi gọi máy chủ")
+                result, error = None, ApiError("UNEXPECTED", f"Lỗi không mong muốn: {exc}", temporary=True)
+            try:
+                self._finished.emit(callback, result, error)
+            except RuntimeError:    # app đã đóng
+                pass
+
+        threading.Thread(target=work, daemon=True, name="account-api").start()
+
+    def _accept(self, account: Account, offline: bool = False) -> None:
+        self.account = account
+        self.offline = offline
+        if not offline:
+            self.verified_at = utcnow()
+            if self.remember:
+                save_session(self.db, StoredSession(self.client.token, account, self.verified_at))
+        self.timer.start()
+        self.changed.emit()
+
+    def _forget(self) -> None:
+        self._generation += 1
+        self.timer.stop()
+        self.account = None
+        self.client.token = ""
+        clear_session(self.db)
+
+    # ---------------------------------------------------------------- đăng nhập
+    def saved_username(self) -> str:
+        return self.db.get_setting(USERNAME_KEY)
+
+    def has_saved_session(self) -> bool:
+        return load_session(self.db) is not None
+
+    def login(self, username: str, password: str, remember: bool, callback) -> None:
+        """callback(lỗi hoặc None)."""
+        def done(account, error):
+            if error is None:
+                self.remember = remember
+                self.db.set_setting(USERNAME_KEY, username if remember else "")
+                if not remember:
+                    clear_session(self.db)
+                self._accept(account)
+            callback(error)
+
+        self.run(lambda: self.client.login(username, password, self.device), done)
+
+    def resume(self, callback) -> None:
+        """Vào lại bằng phiên đã nhớ. callback(lỗi hoặc None)."""
+        stored = load_session(self.db)
+        if stored is None:
+            callback(ApiError("TOKEN_INVALID"))
+            return
+        self.client.token = stored.token
+        self.verified_at = stored.verified_at
+
+        def done(account, error):
+            if error is None:
+                self._accept(account)
+            elif error.temporary:
+                problem = stored.offline_problem()
+                if problem:
+                    callback(ApiError(error.code, problem if error.code == "OFFLINE" else f"{error}\n{problem}",
+                                      temporary=True))
+                    return
+                self._accept(stored.account, offline=True)
+                error = None
+            elif error.blocking:
+                self._forget()
+            callback(error)
+
+        self.run(self.client.me, done)
+
+    def refresh(self, callback=None) -> None:
+        """Hỏi lại máy chủ: gói, hạn dùng, còn hiệu lực không."""
+        if not self.logged_in:
+            return
+        generation = self._generation
+
+        def done(account, error):
+            if generation != self._generation:
+                return
+            if error is None:
+                self._accept(account)
+            elif error.temporary:
+                self.offline = True
+                problem = StoredSession(self.client.token, self.account, self.verified_at).offline_problem()
+                if problem:
+                    self.lock(problem, forget=False)
+                else:
+                    self.changed.emit()
+            elif error.blocking:
+                self.lock(str(error))
+            if callback:
+                callback(error)
+
+        self.run(self.client.me, done)
+
+    def lock(self, message: str, forget: bool = True) -> None:
+        if forget:
+            self._forget()
+        else:       # chỉ mất mạng quá lâu: giữ phiên đã nhớ để có mạng là vào lại được
+            self._generation += 1
+            self.timer.stop()
+            self.account = None
+        self.locked.emit(message)
+
+    def logout(self) -> None:
+        client = ApiClient(self.client.base_url, self.client.token)
+        self._forget()
+        self.run(client.logout, lambda _r, exc: exc and log.info("Đăng xuất trên máy chủ: %s", exc))
+
+
+def _link_button(text: str, slot) -> QPushButton:
+    b = QPushButton(text)
+    b.setObjectName("LinkButton")
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    b.setAutoDefault(False)
+    b.clicked.connect(slot)
+    return b
+
+
+class LoginDialog(QDialog):
+    """Trang đăng nhập: hiện trước cửa sổ chính, hoặc khi phiên đăng nhập bị mất."""
+
+    def __init__(self, ctl: AccountController, message: str = "", parent=None, auto_resume: bool = True):
+        super().__init__(parent)
+        self.ctl = ctl
+        self._error_url = ""
+        self._closed = False
+        self.setWindowTitle(f"Đăng nhập - {APP_NAME}")
+        self.setWindowIcon(theme.app_icon())
+        self.setFixedSize(820, 500)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._build_side())
+        root.addWidget(self._build_form(), 1)
+        self.show_error(message)
+        if auto_resume and not message and ctl.has_saved_session():
+            self._set_busy(True, "Đang kiểm tra tài khoản...")
+            QTimer.singleShot(0, lambda: self.ctl.resume(self._on_resumed))
+        else:
+            (self.password if self.username.text() else self.username).setFocus()
+
+    # ---------------------------------------------------------------- giao diện
+    def _build_side(self) -> QWidget:
+        side = QFrame()
+        side.setObjectName("LoginSide")
+        side.setFixedWidth(300)
+        lay = QVBoxLayout(side)
+        lay.setContentsMargins(34, 40, 30, 26)
+        lay.setSpacing(0)
+        logo = QLabel()
+        logo.setPixmap(theme.app_pixmap(64))
+        name = QLabel(APP_NAME)
+        name.setObjectName("LoginBrand")
+        tag = QLabel("Quản lý nhiều shop Shopee và đăng sản phẩm từ kho có sẵn.")
+        tag.setWordWrap(True)
+        lay.addWidget(logo)
+        lay.addSpacing(16)
+        lay.addWidget(name)
+        lay.addSpacing(6)
+        lay.addWidget(tag)
+        lay.addStretch(1)
+        version = QLabel(f"Phiên bản {__version__}")
+        lay.addWidget(version)
+        return side
+
+    def _build_form(self) -> QWidget:
+        form = QFrame()
+        form.setObjectName("LoginForm")
+        lay = QVBoxLayout(form)
+        lay.setContentsMargins(56, 44, 56, 24)
+        lay.setSpacing(6)
+        title = QLabel("Đăng nhập")
+        title.setObjectName("LoginTitle")
+        self.error = QLabel()
+        self.error.setObjectName("IssueBox")
+        theme.set_kind(self.error, "kind", "error")
+        self.error.setWordWrap(True)
+        self.error.setTextFormat(Qt.TextFormat.PlainText)
+        self.btn_download = _link_button("Tải bản mới", self._open_download)
+        self.btn_download.hide()
+
+        self.username = QLineEdit(self.ctl.saved_username())
+        self.username.setMaxLength(100)
+        self.username.setAccessibleName("Tên đăng nhập")
+        self.password = QLineEdit()
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
+        self.password.setMaxLength(200)
+        self.password.setAccessibleName("Mật khẩu")
+        self.act_show = self.password.addAction(theme.icon("eye", theme.MUTED),
+                                                QLineEdit.ActionPosition.TrailingPosition)
+        self.act_show.setToolTip("Hiện / ẩn mật khẩu")
+        self.act_show.triggered.connect(self._toggle_password)
+        labels = []
+        for text, field in (("Tên đăng nhập", self.username), ("Mật khẩu", self.password)):
+            lab = QLabel(text)
+            lab.setObjectName("FieldLabel")
+            lab.setBuddy(field)
+            labels.append(lab)
+        self.remember = QCheckBox("Nhớ đăng nhập trên máy này")
+        self.remember.setChecked(True)
+        self.btn_login = QPushButton("Đăng nhập")
+        self.btn_login.setDefault(True)
+        theme.mark_primary(self.btn_login)
+        self.btn_login.clicked.connect(self.submit)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(4)
+        self.busy = QLabel(" ")
+        self.busy.setObjectName("PageSubtitle")
+
+        lay.addWidget(title)
+        lay.addSpacing(10)
+        lay.addWidget(self.error)
+        lay.addWidget(self.btn_download, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addWidget(labels[0])
+        lay.addWidget(self.username)
+        lay.addSpacing(6)
+        lay.addWidget(labels[1])
+        lay.addWidget(self.password)
+        lay.addSpacing(6)
+        lay.addWidget(self.remember)
+        lay.addSpacing(10)
+        lay.addWidget(self.btn_login)
+        lay.addWidget(self.bar)
+        lay.addWidget(self.busy)
+        lay.addStretch(1)
+        support = QLabel(config.SUPPORT_TEXT)
+        support.setObjectName("PageSubtitle")
+        support.setWordWrap(True)
+        lay.addWidget(support)
+        row = QHBoxLayout()
+        code = QLabel(f"Mã máy: {short_device_id(self.ctl.device)}")
+        code.setObjectName("PageSubtitle")
+        code.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row.addWidget(code)
+        row.addWidget(_link_button("Chép", lambda: QApplication.clipboard().setText(
+            short_device_id(self.ctl.device))))
+        row.addStretch(1)
+        lay.addLayout(row)
+        self._set_busy(False)
+        return form
+
+    def _toggle_password(self) -> None:
+        hidden = self.password.echoMode() == QLineEdit.EchoMode.Password
+        self.password.setEchoMode(QLineEdit.EchoMode.Normal if hidden else QLineEdit.EchoMode.Password)
+
+    def _set_busy(self, busy: bool, text: str = " ") -> None:
+        for w in (self.username, self.password, self.remember, self.btn_login):
+            w.setEnabled(not busy)
+        self.bar.setVisible(busy)
+        self.busy.setText(text)
+
+    def show_error(self, message: str, url: str = "") -> None:
+        self.error.setText(message)
+        self.error.setVisible(bool(message))
+        self._error_url = url if config.is_safe_url(url) else ""
+        self.btn_download.setVisible(bool(self._error_url))
+
+    def _open_download(self) -> None:
+        QDesktopServices.openUrl(QUrl(self._error_url))
+
+    # ---------------------------------------------------------------- thao tác
+    def submit(self) -> None:
+        username, password = self.username.text().strip(), self.password.text()
+        if not username or not password:
+            self.show_error("Nhập tên đăng nhập và mật khẩu.")
+            (self.password if username else self.username).setFocus()
+            return
+        self.show_error("")
+        self._set_busy(True, "Đang đăng nhập...")
+        self.ctl.login(username, password, self.remember.isChecked(), self._on_login)
+
+    def _on_login(self, error: ApiError | None) -> None:
+        if self._closed:
+            return
+        self._set_busy(False)
+        if error is None:
+            self.accept()
+            return
+        self.show_error(str(error), error.url)
+        self.password.setFocus()
+        self.password.selectAll()
+
+    def _on_resumed(self, error: ApiError | None) -> None:
+        if self._closed:
+            return
+        self._set_busy(False)
+        if error is None:
+            self.accept()
+            return
+        self.show_error(str(error), error.url)
+        (self.password if self.username.text() else self.username).setFocus()
+
+    def done(self, result: int) -> None:
+        self._closed = True
+        self.password.clear()
+        super().done(result)
+
+
+class AccountDialog(QDialog):
+    """Thông tin tài khoản đang dùng: gói, hạn, số shop, kiểm tra lại, đăng xuất."""
+
+    logout_requested = Signal()
+
+    def __init__(self, parent, ctl: AccountController, shops_used: int):
+        super().__init__(parent)
+        self.ctl = ctl
+        self.shops_used = shops_used
+        self.setWindowTitle("Tài khoản")
+        self.setMinimumWidth(440)
+        self.title = QLabel()
+        self.title.setObjectName("PageTitle")
+        self.badge = QLabel()
+        self.badge.setObjectName("PlanBadge")
+        head = QHBoxLayout()
+        head.addWidget(self.title)
+        head.addWidget(self.badge)
+        head.addStretch(1)
+        card = QFrame()
+        card.setObjectName("Card")
+        self.grid = QGridLayout(card)
+        self.grid.setContentsMargins(16, 12, 16, 12)
+        self.grid.setHorizontalSpacing(18)
+        self.grid.setVerticalSpacing(8)
+        self.grid.setColumnStretch(1, 1)
+        self.values: dict[str, QLabel] = {}
+        for row, key in enumerate(("Tên đăng nhập", "Hạn dùng", "Số shop", "Kho ảnh, video", "Nhiều tên, mô tả",
+                                   "Mã máy")):
+            lab = QLabel(key)
+            lab.setObjectName("Muted")
+            val = QLabel()
+            val.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            self.values[key] = val
+            self.grid.addWidget(lab, row, 0)
+            self.grid.addWidget(val, row, 1)
+        self.status = QLabel(config.RENEW_TEXT)
+        self.status.setObjectName("PageSubtitle")
+        self.status.setWordWrap(True)
+        self.btn_refresh = QPushButton(theme.icon("refresh"), " Kiểm tra lại")
+        self.btn_refresh.clicked.connect(self._refresh)
+        btn_logout = QPushButton("Đăng xuất")
+        btn_logout.clicked.connect(self._logout)
+        btn_close = QPushButton("Đóng")
+        btn_close.setDefault(True)
+        theme.mark_primary(btn_close)
+        btn_close.clicked.connect(self.accept)
+        row = QHBoxLayout()
+        row.addWidget(self.btn_refresh)
+        row.addWidget(btn_logout)
+        row.addStretch(1)
+        row.addWidget(btn_close)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+        lay.addLayout(head)
+        lay.addWidget(card)
+        lay.addWidget(self.status)
+        lay.addLayout(row)
+        self._fill()
+        ctl.locked.connect(self.reject)
+
+    def _fill(self) -> None:
+        a = self.ctl.account
+        if a is None:
+            return
+        lim = a.limits
+        self.title.setText(a.display_name)
+        self.badge.setText(a.plan_name)
+        theme.set_kind(self.badge, "kind", "vip" if a.plan == PLAN_VIP else "normal")
+        images = "không giới hạn" if lim.max_images is None else f"{lim.max_images} ảnh"
+        videos = "không giới hạn" if lim.max_videos is None else f"{lim.max_videos} video"
+        media = "Không giới hạn" if lim.max_images is None and lim.max_videos is None else \
+            f"{images}, {videos} mỗi sản phẩm"
+        for key, text in (("Tên đăng nhập", a.username), ("Hạn dùng", a.expiry_text()),
+                          ("Số shop", f"{self.shops_used} / " + ("không giới hạn" if lim.max_shops is None
+                                                                 else str(lim.max_shops))),
+                          ("Kho ảnh, video", media), ("Nhiều tên, mô tả", "Có" if lim.multi_content else "Cần gói VIP"),
+                          ("Mã máy", short_device_id(self.ctl.device))):
+            self.values[key].setText(text)
+
+    def _refresh(self) -> None:
+        self.btn_refresh.setEnabled(False)
+        self.status.setText("Đang kiểm tra...")
+
+        def done(error):
+            self.btn_refresh.setEnabled(True)
+            self.status.setText(str(error) if error else "Đã cập nhật thông tin tài khoản.")
+            self._fill()
+
+        self.ctl.refresh(done)
+
+    def _logout(self) -> None:
+        self.accept()
+        self.logout_requested.emit()
+
+
+def account_summary(ctl: AccountController) -> tuple[str, bool]:
+    """(dòng hạn dùng ở thanh bên, có cần tô cảnh báo không)."""
+    a = ctl.account
+    if a is None:
+        return "Chưa đăng nhập", True
+    if ctl.offline:
+        return "Đang dùng tạm khi mất mạng", True
+    days = a.days_left()
+    if days is None:
+        return "Không có hạn", False
+    return (f"Còn {days} ngày" if days else "Hết hạn hôm nay"), days <= EXPIRY_WARN_DAYS

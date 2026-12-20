@@ -51,9 +51,10 @@ class PostDialog(QDialog):
 
     def __init__(self, parent, db: Database, products: list[Product], profiles: list[Profile],
                  is_open, saved_pairs: set[tuple[int, int]], preselect: list[int] | None = None,
-                 preview=None):
+                 preview=None, multi_content: bool = True):
         super().__init__(parent)
         self.db = db
+        self.multi_content = multi_content      # False: gói không có nhiều tên / mô tả
         self.products = products
         self.profiles = profiles
         self._preview = preview   # (product_ids, profile_ids, PaceConfig, skip_saved) -> list[datetime]
@@ -245,8 +246,10 @@ class PostDialog(QDialog):
     def _build_variation(self) -> QWidget:
         page = QWidget()
         cur = variation_from_settings(self.db)
-        self.var_spin = QCheckBox("Dùng mẫu {a|b} trong tên, mô tả: mỗi shop một cách viết")
-        self.var_spin.setChecked(cur.spin)
+        self.var_spin = QCheckBox("Mỗi shop một tên, mô tả khác nhau (các bộ nội dung của kho, mẫu {a|b})"
+                                  + ("" if self.multi_content else " - cần gói VIP"))
+        self.var_spin.setChecked(cur.spin and self.multi_content)
+        self.var_spin.setEnabled(self.multi_content)
         self.var_spin.setToolTip("Vd tên \"{Trà|Trà thảo mộc} Mộc Tâm {hộp 30 gói|30 túi lọc}\": shop này đăng "
                                  "\"Trà Mộc Tâm 30 túi lọc\", shop kia \"Trà thảo mộc Mộc Tâm hộp 30 gói\"...\n"
                                  "Cùng sản phẩm, cùng shop thì luôn ra cùng một cách viết.\n"
@@ -285,9 +288,15 @@ class PostDialog(QDialog):
         btn_row.addStretch(1)
         lay.addLayout(btn_row)
         lay.addStretch(1)
+        many = sum(1 for p in self.products if len(p.contents()) > 1)
         spun = sum(1 for p in self.products if variants.has_spin(p.name))
         spun_desc = sum(1 for p in self.products if variants.has_spin(p.full_description()))
-        if spun or spun_desc:
+        if not self.multi_content:
+            self.var_stats.setText("Gói hiện tại dùng một tên, một mô tả cho mọi shop.")
+        elif many:
+            self.var_stats.setText(f"{many}/{len(self.products)} sản phẩm có nhiều bộ tên, mô tả từ kho: các shop lần "
+                                   "lượt dùng từng bộ. Bấm Xem trước để xem shop nào dùng tên nào.")
+        elif spun or spun_desc:
             self.var_stats.setText(f"{spun}/{len(self.products)} sản phẩm có mẫu {{a|b}} trong tên, "
                                    f"{spun_desc}/{len(self.products)} trong mô tả. Viết mẫu trong cửa sổ Sửa sản phẩm.")
         else:
@@ -395,8 +404,9 @@ class PostDialog(QDialog):
                 return
             self.allow_no_proxy = ans == QMessageBox.StandardButton.Yes
         var = self.variation()
-        for key, value in (("post_var_spin", "1" if var.spin else "0"),
-                           ("post_var_shuffle", "1" if var.shuffle_bullets else "0"),
+        if self.multi_content:      # ô bị khóa theo gói thì giữ nguyên lựa chọn cũ của người dùng
+            self.db.set_setting("post_var_spin", "1" if var.spin else "0")
+        for key, value in (("post_var_shuffle", "1" if var.shuffle_bullets else "0"),
                            ("post_var_price_pct", f"{var.price_pct:g}"), ("post_var_price_round", str(var.price_round))):
             self.db.set_setting(key, value)
         self.variation_value = var
@@ -426,15 +436,15 @@ class ContentPreviewDialog(QDialog):
         self.resize(980, 620)
         self.rows: list[tuple[str, str, str, str]] = []
         for product in products:
-            desc_tpl = product.full_description()
             base = product.price if product.price else default_price
             for pid, shop in shops:
                 if len(self.rows) >= self.MAX_ROWS:
                     break
                 price = variants.price_for(base, product.id, pid, var)
-                self.rows.append((shop, variants.name_for(product.name, product.id, pid, var),
+                name, desc = variants.product_content(product, pid, var)
+                self.rows.append((shop, name,
                                   f"{price:,}".replace(",", ".") if price else "",
-                                  variants.description_for(desc_tpl, product.id, pid, var)))
+                                  desc))
         names = [r[1] for r in self.rows]
         dup = len(names) - len(set(names))
         head = QLabel(f"{len(self.rows)} lượt, {len(set(names))} tên khác nhau"

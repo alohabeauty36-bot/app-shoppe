@@ -10,7 +10,9 @@ import json
 import logging
 import platform
 import sys
+import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -211,6 +213,7 @@ class ApiClient:
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.config: dict | None = None     # phần "config" máy chủ trả gần nhất (remote_config.py)
+        self._failures: deque[dict] = deque(maxlen=50)  # lượt gọi không tới được máy chủ, báo lại khi có mạng
         self._session = session
 
     def request(self, method: str, path: str, body: dict | None = None, params: dict | None = None,
@@ -222,10 +225,18 @@ class ApiClient:
                 raise ApiError("TOKEN_INVALID")
             headers["Authorization"] = f"Bearer {self.token}"
         send = (self._session or requests).request
+        started = time.monotonic()
+
+        def failed(code: str, message: str = "", status: int = 0) -> None:
+            self._failures.append({"at": time.monotonic(), "method": method, "path": path, "code": code[:40],
+                                   "status": status, "message": message[:300],
+                                   "ms": int((time.monotonic() - started) * 1000)})
+
         try:
             resp = send(method, self.base_url + path, json=body, params=params, headers=headers, timeout=TIMEOUT)
         except requests.RequestException as exc:
             log.warning("API %s %s: %s", method, path, exc.__class__.__name__)
+            failed("OFFLINE", exc.__class__.__name__)
             raise ApiError("OFFLINE", "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",
                            temporary=True) from exc
         if resp.status_code == 204:
@@ -235,8 +246,13 @@ class ApiClient:
         except ValueError:
             data = None
         if resp.status_code >= 400:
+            if not (isinstance(data, dict) and isinstance(data.get("error"), dict)):
+                # Hosting trả trang lỗi trước khi tới phần mềm máy chủ, nên máy chủ không biết lượt này
+                log.warning("API %s %s: HTTP %s không phải của máy chủ", method, path, resp.status_code)
+                failed(f"HTTP_{resp.status_code}", status=resp.status_code)
             raise self._error(resp.status_code, data)
         if not isinstance(data, dict):
+            failed("BAD_RESPONSE", "Trả lời không phải JSON", resp.status_code)
             raise ApiError("BAD_RESPONSE", "Máy chủ trả dữ liệu không đúng định dạng.", temporary=True)
         return data
 
@@ -274,6 +290,25 @@ class ApiClient:
 
     def logout(self) -> None:
         self.request("POST", "/auth/logout")
+
+    def has_failures(self) -> bool:
+        return bool(self._failures)
+
+    def report_failures(self) -> None:
+        """Báo cho người bán các lượt gọi vừa hỏng (API nào, lỗi gì, lúc nào). Không gửi được thì bỏ qua."""
+        rows = []
+        while self._failures:
+            rows.append(self._failures.popleft())
+        if not rows:
+            return
+        now = time.monotonic()
+        errors = [{**{k: v for k, v in r.items() if k != "at"}, "ago": min(604800, int(now - r["at"]))} for r in rows]
+        try:
+            self.request("POST", "/app/errors", body={"errors": errors})
+        except ApiError as exc:
+            self._failures.clear()      # máy chủ bản cũ không có API này, hoặc vừa mất mạng lại
+            if exc.temporary:
+                self._failures.extend(rows)
 
     def latest_app(self) -> dict:
         return self.request("GET", "/app/latest", auth=False)

@@ -129,6 +129,7 @@ def default_state() -> dict:
         ],
         # Cài đặt người bán đặt từ trang quản trị (docs/API.md, mục 2). Thử: thêm vào "settings", vd
         # "post_pace_per_day": {"value": 5, "locked": True}
+        "reported": [],     # lỗi gọi API app báo lại
         "config": {"version": "thu", "settings": {}, "form": {}, "contact": ""},
         "app": {"version": "0.0.1", "url": "", "sha256": "", "notes": [], "published_at": _in_days(0)},
     }
@@ -211,6 +212,11 @@ class Handler(BaseHTTPRequestHandler):
             self.state["tokens"].pop(token_key(self.headers.get("Authorization", "").removeprefix("Bearer ")), None)
             self.server.save_tokens()
             self._send(204, b"", "application/json")
+            return
+        if path == "/v1/app/errors":
+            if self.account() is not None:
+                self.state["reported"] += json.loads(raw)["errors"]
+                self._send(204, b"", "application/json")
             return
         if path != "/v1/auth/login":
             self.fail(404, "NOT_FOUND")

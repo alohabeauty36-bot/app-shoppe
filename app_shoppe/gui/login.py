@@ -97,6 +97,8 @@ class AccountController(QObject):
         self.changed.emit()
         if new_config:
             self.config_changed.emit()
+        if not offline and self.client.has_failures():
+            self.run(self.client.report_failures, lambda _r, _exc: None)
 
     def _forget(self) -> None:
         self._generation += 1

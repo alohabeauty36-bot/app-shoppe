@@ -52,7 +52,7 @@ Chức năng này **mặc định tắt**: dòng `API_URL` trong `app_shoppe/con
 - **Đồng bộ kho** (trang Sản phẩm, cạnh ô tìm kiếm): lấy sản phẩm bạn chia sẻ cho tài khoản. Cột ảnh ghi "Kho". Ảnh, video chỉ tải từ Google Drive khi đăng, giữ tạm trong `data/media_cache` (tối đa khoảng 3 GB, tự dọn).
 - Khách sửa được giá, kho hàng, SKU, ngành hàng của sản phẩm kho; đồng bộ không ghi đè.
 
-**Chạy thử không cần máy chủ thật:** mở cmd trong thư mục app, chạy `.runtime\venv\Scripts\python.exe tools\mock_api.py`. Mở cmd thứ hai: `set APP_SHOPPE_API=http://127.0.0.1:8787/v1` rồi `RUN.bat`. Tài khoản mẫu `thuong`, `vip`, `hethan`, `khoa`, mật khẩu `demo1234`. Ảnh và video mẫu là file giả, đừng đăng lên shop thật.
+**Chạy thử không cần máy chủ thật:** bấm đúp **`CHAY_THU.bat`**: app mở cùng máy chủ giả lập, đóng app là dừng. Tạo tài khoản quản trị của riêng bạn để chạy thử: `.runtime\venv\Scripts\python.exe tools\mock_api.py --add-admin ten@gmail.com` (hỏi mật khẩu, chỉ lưu dạng băm trong `data`). Muốn chạy máy chủ riêng: mở cmd trong thư mục app, chạy `.runtime\venv\Scripts\python.exe tools\mock_api.py`. Mở cmd thứ hai: `set APP_SHOPPE_API=http://127.0.0.1:8787/v1` rồi `RUN.bat`. Tài khoản mẫu `thuong`, `vip`, `hethan`, `khoa`, mật khẩu `demo1234`. Ảnh và video mẫu là file giả, đừng đăng lên shop thật.
 
 **Trước khi giao cho khách:**
 1. Điền `API_URL`, đẩy tag `v...` để GitHub đóng gói .exe. Chỉ giao file .exe, không giao mã nguồn.

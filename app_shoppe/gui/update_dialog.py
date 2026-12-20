@@ -232,7 +232,7 @@ class UpdateDialog(QDialog):
             self.changes.setHtml(f"<p style='color:{theme.PILLS['success'][0]}'>✔ Không có thay đổi nào mới.</p>")
             # Bản mã nguồn: vẫn cho cài lại (sửa file hỏng / lỡ xóa).
             self.btn_update.setText(" Cài lại bản mới nhất")
-            self.btn_update.setEnabled(info.mode == "source")
+            self.btn_update.setEnabled(info.mode == "source" and not info.older)
 
     def _on_check_failed(self, message: str) -> None:
         self.btn_check.setEnabled(True)

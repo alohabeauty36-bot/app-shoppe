@@ -1,5 +1,6 @@
 """Máy chủ giả lập theo đúng docs/API.md, để chạy thử app khi chưa có API thật.
 
+Cách nhanh trên Windows: bấm đúp CHAY_THU.bat. Hoặc tự chạy:
     python tools/mock_api.py                                  (cửa sổ 1)
     set APP_SHOPPE_API=http://127.0.0.1:8787/v1 && python run.py   (cửa sổ 2, Windows cmd)
 
@@ -9,22 +10,34 @@ Tài khoản mẫu, mật khẩu đều là "demo1234":
     hethan   đã hết hạn
     khoa     bị khóa
 
-Chỉ dùng để chạy thử: chạy trên máy này, dữ liệu trong bộ nhớ, mật khẩu không mã hóa.
+Thêm tài khoản của riêng bạn (hỏi mật khẩu, chỉ lưu dạng băm trong data/tai_khoan_thu.json, không lên GitHub):
+    python tools/mock_api.py --add-admin ten@gmail.com
+
+Chỉ dùng để chạy thử: chạy trên máy này, dữ liệu mẫu nằm trong bộ nhớ.
 Ảnh là ô màu có số; video là file MP4 rỗng chỉ đủ để app đọc được độ dài, đừng đăng lên shop thật.
 """
 
 from __future__ import annotations
 
 import argparse
+import getpass
+import hashlib
+import hmac
 import io
 import json
+import os
 import re
 import secrets
 import struct
+import subprocess
+import sys
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parent.parent
 
 PASSWORD = "demo1234"
 PLANS = {
@@ -32,7 +45,50 @@ PLANS = {
                                               "multi_content": False}},
     "vip": {"name": "VIP", "limits": {"max_shops": None, "max_images": None, "max_videos": None,
                                       "multi_content": True}},
+    "admin": {"name": "Quản trị", "limits": {"max_shops": None, "max_images": None, "max_videos": None,
+                                             "multi_content": True}},
 }
+
+
+def hash_password(password: str, salt: str = "") -> str:
+    salt = salt or secrets.token_hex(16)
+    return salt + "$" + hashlib.scrypt(password.encode(), salt=salt.encode(), n=2 ** 14, r=8, p=1).hex()
+
+
+def check_password(password: str, stored: str) -> bool:
+    return hmac.compare_digest(hash_password(password, stored.split("$")[0]), stored)
+
+
+def accounts_file() -> Path:
+    return Path(os.environ.get("APP_SHOPPE_DATA") or ROOT / "data") / "tai_khoan_thu.json"
+
+
+def load_own(path: Path) -> dict:
+    """Tài khoản tự thêm và các phiên của chúng: {"accounts": {...}, "tokens": {mã băm: [tên, mã máy]}}."""
+    try:
+        d = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        d = {}
+    return {"accounts": dict(d.get("accounts") or {}), "tokens": dict(d.get("tokens") or {})}
+
+
+def save_own(path: Path, own: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(own, ensure_ascii=False, indent=1), "utf-8")
+
+
+def add_admin(username: str, password: str, path: Path | None = None) -> None:
+    path = path or accounts_file()
+    own = load_own(path)
+    name = username.strip().lower()
+    own["accounts"][name] = {"id": "admin", "full_name": "Quản trị viên", "plan": "admin", "expires_at": None,
+                             "locked": False, "max_devices": None, "password_hash": hash_password(password)}
+    own["tokens"] = {k: v for k, v in own["tokens"].items() if v[0] != name}    # đổi mật khẩu: bỏ phiên cũ
+    save_own(path, own)
+
+
+def token_key(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def _in_days(n: int) -> str:
@@ -123,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
     def _problem(self, acc: dict) -> bool:
         if acc["locked"]:
             self.fail(403, "ACCOUNT_LOCKED", "Tài khoản đang bị khóa. Liên hệ người bán phần mềm.")
-        elif datetime.fromisoformat(acc["expires_at"]) <= datetime.now(timezone.utc):
+        elif acc["expires_at"] and datetime.fromisoformat(acc["expires_at"]) <= datetime.now(timezone.utc):
             self.fail(403, "ACCOUNT_EXPIRED", "Tài khoản đã hết hạn. Liên hệ người bán phần mềm để gia hạn.")
         else:
             return False
@@ -131,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def account(self) -> dict | None:
         token = self.headers.get("Authorization", "").removeprefix("Bearer ")
-        name = self.state["tokens"].get(token, ("",))[0]
+        name = self.state["tokens"].get(token_key(token), ("",))[0]
         acc = self.state["accounts"].get(name)
         if acc is None:
             self.fail(401, "TOKEN_INVALID")
@@ -149,7 +205,8 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         path = urlparse(self.path).path
         if path == "/v1/auth/logout":
-            self.state["tokens"].pop(self.headers.get("Authorization", "").removeprefix("Bearer "), None)
+            self.state["tokens"].pop(token_key(self.headers.get("Authorization", "").removeprefix("Bearer ")), None)
+            self.server.save_tokens()
             self._send(204, b"", "application/json")
             return
         if path != "/v1/auth/login":
@@ -162,19 +219,22 @@ class Handler(BaseHTTPRequestHandler):
             return
         name = str(body.get("username", "")).strip().lower()
         acc = self.state["accounts"].get(name)
-        if acc is None or body.get("password") != PASSWORD:
+        password = str(body.get("password") or "")
+        if acc is None or not (check_password(password, acc["password_hash"]) if "password_hash" in acc
+                               else password == PASSWORD):
             self.fail(401, "INVALID_CREDENTIALS", "Sai tên đăng nhập hoặc mật khẩu.")
             return
         if self._problem(acc):
             return
         device = str(body.get("device_id", ""))
-        if device not in acc["devices"] and len(acc["devices"]) >= acc["max_devices"]:
+        if acc["max_devices"] and device not in acc["devices"] and len(acc["devices"]) >= acc["max_devices"]:
             self.fail(403, "DEVICE_LIMIT", f"Tài khoản đã dùng đủ {acc['max_devices']} máy. "
                                            "Liên hệ người bán để đổi máy.")
             return
         acc["devices"].add(device)
         token = secrets.token_urlsafe(32)
-        self.state["tokens"][token] = (name, device)
+        self.state["tokens"][token_key(token)] = (name, device)
+        self.server.save_tokens()
         self.ok({"token": token, "account": self.public(name, acc)})
 
     def do_GET(self) -> None:  # noqa: N802
@@ -229,17 +289,35 @@ class Handler(BaseHTTPRequestHandler):
         return {**out, "media_counts": self.counts(p, limits)}
 
 
-def create_server(port: int = 8787, verbose: bool = False) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    server.daemon_threads = True
-    server.state = default_state()
-    server.verbose = verbose
-    return server
+class MockServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port: int, verbose: bool, own_path: Path | None):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.verbose, self.own_path = verbose, own_path
+        self.state = default_state()
+        if own_path:
+            own = load_own(own_path)
+            self.state["accounts"].update({k: {**v, "devices": set()} for k, v in own["accounts"].items()})
+            self.state["tokens"].update({k: tuple(v) for k, v in own["tokens"].items()})
+
+    def save_tokens(self) -> None:
+        """Nhớ phiên của tài khoản tự thêm, để lần mở sau không phải đăng nhập lại."""
+        if not self.own_path:
+            return
+        own = load_own(self.own_path)
+        if own["accounts"]:
+            own["tokens"] = {k: list(v) for k, v in self.state["tokens"].items() if v[0] in own["accounts"]}
+            save_own(self.own_path, own)
 
 
-def start_background(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
-    """Chạy ở luồng nền (dùng trong test). Trả về (máy chủ, địa chỉ API)."""
-    server = create_server(port)
+def create_server(port: int = 8787, verbose: bool = False, own_path: Path | None = None) -> MockServer:
+    return MockServer(port, verbose, own_path)
+
+
+def start_background(port: int = 0, own_path: Path | None = None) -> tuple[MockServer, str]:
+    """Chạy ở luồng nền. Trả về (máy chủ, địa chỉ API)."""
+    server = create_server(port, own_path=own_path)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_port}/v1"
 
@@ -247,8 +325,20 @@ def start_background(port: int = 0) -> tuple[ThreadingHTTPServer, str]:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Máy chủ giả lập API cho App Shoppe")
     ap.add_argument("--port", type=int, default=8787)
+    ap.add_argument("--add-admin", metavar="EMAIL", help="tạo (hoặc đổi mật khẩu) tài khoản quản trị để chạy thử")
+    ap.add_argument("--with-app", action="store_true", help="mở luôn App Shoppe nối vào máy chủ này, đóng app thì dừng")
     args = ap.parse_args()
-    srv = create_server(args.port, verbose=True)
+    if args.add_admin:
+        pw = getpass.getpass("Mật khẩu: ")
+        if not pw or pw != getpass.getpass("Gõ lại mật khẩu: "):
+            sys.exit("Mật khẩu trống hoặc hai lần gõ không giống nhau. Chưa tạo tài khoản.")
+        add_admin(args.add_admin, pw)
+        print(f"Đã tạo tài khoản quản trị {args.add_admin.strip().lower()}")
+        sys.exit(0)
+    if args.with_app:
+        _, api = start_background(0, accounts_file())
+        sys.exit(subprocess.call([sys.executable, str(ROOT / "run.py")], env={**os.environ, "APP_SHOPPE_API": api}))
+    srv = create_server(args.port, verbose=True, own_path=accounts_file())
     print(f"API giả lập: http://127.0.0.1:{args.port}/v1  (Ctrl+C để dừng)")
     print(f"Tài khoản mẫu: {', '.join(srv.state['accounts'])} - mật khẩu: {PASSWORD}")
     try:

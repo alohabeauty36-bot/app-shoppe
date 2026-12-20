@@ -148,3 +148,29 @@ def test_update_from_api(api, monkeypatch, tmp_path):
     with pytest.raises(updater.UpdateError):
         updater.verify_sha256(f, "a" * 64)
     assert not f.exists()
+
+
+def test_admin_account(tmp_path):
+    path = tmp_path / "tk.json"
+    mock_api.add_admin(" Chu@Example.com ", "mat-khau-thu", path)
+    assert "mat-khau-thu" not in path.read_text("utf-8")
+    server, url = mock_api.start_background(own_path=path)
+    c = acc.ApiClient(url)
+    assert code_of(lambda: c.login("chu@example.com", "demo1234", "m")).code == "INVALID_CREDENTIALS"
+    a = c.login("CHU@example.com", "mat-khau-thu", "m1")
+    acc.ApiClient(url).login("chu@example.com", "mat-khau-thu", "m2")      # không giới hạn số máy
+    assert a.plan == "admin" and a.plan_name == "Quản trị" and a.limits == acc.UNLIMITED
+    assert a.days_left() is None and not a.expired()
+    assert acc.Limits.from_dict(None, "admin") == acc.UNLIMITED
+    server.shutdown()
+    server.server_close()
+    # mở lại: phiên cũ còn dùng được; đổi mật khẩu thì hết
+    server, url = mock_api.start_background(own_path=path)
+    assert acc.ApiClient(url, c.token).me().username == "chu@example.com"
+    server.shutdown()
+    server.server_close()
+    mock_api.add_admin("chu@example.com", "mat-khau-moi", path)
+    server, url = mock_api.start_background(own_path=path)
+    assert code_of(acc.ApiClient(url, c.token).me).code == "TOKEN_INVALID"
+    server.shutdown()
+    server.server_close()

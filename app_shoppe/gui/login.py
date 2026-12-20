@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME, __version__, config
 from ..account import (
-    UNLIMITED, USERNAME_KEY, Account, ApiClient, ApiError, Limits, PLAN_VIP, StoredSession, clear_session, device_id,
+    UNLIMITED, USERNAME_KEY, Account, ApiClient, ApiError, Limits, FULL_PLANS, StoredSession, clear_session, device_id,
     load_session, save_session, short_device_id, utcnow,
 )
 from . import theme
@@ -259,7 +259,7 @@ class LoginDialog(QDialog):
 
         self.username = QLineEdit(self.ctl.saved_username())
         self.username.setMaxLength(100)
-        self.username.setAccessibleName("Tên đăng nhập")
+        self.username.setAccessibleName("Email hoặc tên đăng nhập")
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.password.setMaxLength(200)
@@ -269,7 +269,7 @@ class LoginDialog(QDialog):
         self.act_show.setToolTip("Hiện / ẩn mật khẩu")
         self.act_show.triggered.connect(self._toggle_password)
         labels = []
-        for text, field in (("Tên đăng nhập", self.username), ("Mật khẩu", self.password)):
+        for text, field in (("Email hoặc tên đăng nhập", self.username), ("Mật khẩu", self.password)):
             lab = QLabel(text)
             lab.setObjectName("FieldLabel")
             lab.setBuddy(field)
@@ -342,7 +342,7 @@ class LoginDialog(QDialog):
     def submit(self) -> None:
         username, password = self.username.text().strip(), self.password.text()
         if not username or not password:
-            self.show_error("Nhập tên đăng nhập và mật khẩu.")
+            self.show_error("Nhập email (hoặc tên đăng nhập) và mật khẩu.")
             (self.password if username else self.username).setFocus()
             return
         self.show_error("")
@@ -445,7 +445,7 @@ class AccountDialog(QDialog):
         lim = a.limits
         self.title.setText(a.display_name)
         self.badge.setText(a.plan_name)
-        theme.set_kind(self.badge, "kind", "vip" if a.plan == PLAN_VIP else "normal")
+        theme.set_kind(self.badge, "kind", "vip" if a.plan in FULL_PLANS else "normal")
         images = "không giới hạn" if lim.max_images is None else f"{lim.max_images} ảnh"
         videos = "không giới hạn" if lim.max_videos is None else f"{lim.max_videos} video"
         media = "Không giới hạn" if lim.max_images is None and lim.max_videos is None else \

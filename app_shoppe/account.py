@@ -22,7 +22,9 @@ log = logging.getLogger(__name__)
 
 PLAN_STANDARD = "standard"
 PLAN_VIP = "vip"
-PLAN_NAMES = {PLAN_STANDARD: "Thường", PLAN_VIP: "VIP"}
+PLAN_ADMIN = "admin"      # chủ phần mềm: dùng mọi chức năng, không giới hạn
+FULL_PLANS = {PLAN_VIP, PLAN_ADMIN}
+PLAN_NAMES = {PLAN_STANDARD: "Thường", PLAN_VIP: "VIP", PLAN_ADMIN: "Quản trị"}
 TIMEOUT = (8, 25)
 SESSION_KEY = "account_session"
 USERNAME_KEY = "account_username"
@@ -81,7 +83,7 @@ class Limits:
 
     @classmethod
     def for_plan(cls, plan: str) -> Limits:
-        return UNLIMITED if plan == PLAN_VIP else STANDARD
+        return UNLIMITED if plan in FULL_PLANS else STANDARD
 
     @classmethod
     def from_dict(cls, d, plan: str) -> Limits:

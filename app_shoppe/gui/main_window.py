@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import APP_NAME, __version__, config, csv_io, library, paths, updater
-from ..account import PLAN_VIP, UNLIMITED, Limits
+from ..account import FULL_PLANS, UNLIMITED, Limits
 from ..backup import backup
 from ..browser import CHANNEL_LABELS, BrowserError, BrowserManager
 from ..db import Database, Profile, duplicate_ip_ids, find_duplicate_proxies
@@ -288,7 +288,7 @@ class MainWindow(QMainWindow):
         a = self.account.account
         if a is not None:
             text, warn = account_summary(self.account)
-            self.account_card.set_account(a.display_name, a.plan_name, text, a.plan == PLAN_VIP, warn)
+            self.account_card.set_account(a.display_name, a.plan_name, text, a.plan in FULL_PLANS, warn)
 
     def _on_account_changed(self) -> None:
         self._show_account()

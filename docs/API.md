@@ -90,8 +90,8 @@ Máy chủ trả `200`:
 | Trường | Bắt buộc | Ghi chú |
 |---|---|---|
 | `token` | Có | Mã phiên. App mã hóa rồi lưu trên máy khách |
-| `account.username` | Có | |
-| `account.plan` | Có | `standard` hoặc `vip` |
+| `account.username` | Có | Là email cũng được. So không phân biệt hoa thường |
+| `account.plan` | Có | `standard`, `vip` hoặc `admin` (tài khoản của bạn: không giới hạn, `expires_at` để `null`) |
 | `account.plan_name` | Không | Chữ hiện trong app |
 | `account.expires_at` | Không | `null` là không có hạn |
 | `account.offline_hours` | Không | Số giờ dùng tạm khi không nối được máy chủ, mặc định 24 |
@@ -252,7 +252,7 @@ File zip lấy từ mục Release trên GitHub (`AppShoppe-windows.zip`) rồi �
 | `product_media` | product_id, loại (cover, image, video), drive_file_id, name, size, thứ tự |
 | `product_access` | account_id, product_id. Chỉ cần nếu mỗi khách thấy kho khác nhau |
 
-Trang quản trị của bạn cần tối thiểu: tạo tài khoản, đổi gói, gia hạn, khóa, đặt lại mật khẩu, xóa máy cũ, thêm sản phẩm và đợt nội dung.
+Trang quản trị của bạn cần tối thiểu: tạo tài khoản, đổi gói, gia hạn, khóa, đặt lại mật khẩu, xóa máy cũ, thêm sản phẩm và đợt nội dung. Tài khoản `admin` đầu tiên tạo thẳng trong database. `admin` trong app chỉ mở hết chức năng; việc quản lý tài khoản khách nằm ở trang quản trị này.
 
 ## Kiểm tra trước khi nối vào app
 

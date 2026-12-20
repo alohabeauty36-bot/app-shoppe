@@ -84,7 +84,7 @@ def test_login_page(env):
     dlg = LoginDialog(ctl)
     dlg.show()
     dlg.submit()
-    assert "Nhập tên đăng nhập" in dlg.error.text()
+    assert "Nhập email" in dlg.error.text()
     dlg.username.setText("thuong")
     dlg.password.setText("sai")
     dlg.submit()

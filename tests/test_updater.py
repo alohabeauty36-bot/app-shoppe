@@ -298,3 +298,15 @@ def test_restart_scripts_quote_paths(tmp_path, monkeypatch):
     assert "run.py" in py and "--after-update" in py
     frozen = updater.restart_script_frozen(99, tmp_path / "staging" / "AppShoppe", app, "AppShoppe.exe")
     assert "robocopy" in frozen and "AppShoppe.exe" in frozen and "Lan''s" in frozen
+
+
+def test_check_source_never_offers_older_main(tmp_path, monkeypatch):
+    """Đang chạy bản thử mới hơn nhánh main: không mời cập nhật ngược về bản cũ."""
+    sha = "c" * 40
+    (tmp_path / "run.py").write_text("moi")
+    session = FakeSession({"/commits": FakeResp([{"sha": sha, "commit": {"message": "cu", "committer": {}}}]),
+                           "__init__.py": FakeResp(text='__version__ = "0.0.1"'),
+                           "/git/trees/": FakeResp({"tree": [{"path": "run.py", "type": "blob", "sha": "x" * 40,
+                                                              "size": 3}]})})
+    info = updater.check_for_update(tmp_path, session, mode="source")
+    assert info.older and not info.available and info.current_commit == ""

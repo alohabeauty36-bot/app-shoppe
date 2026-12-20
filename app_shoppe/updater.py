@@ -71,6 +71,7 @@ class UpdateInfo:
     changes: list[str] = field(default_factory=list)
     changed_files: int | None = None
     note: str = ""
+    older: bool = False             # bản trên GitHub cũ hơn bản đang chạy (đang chạy bản thử)
     sha256: str = ""                # mã kiểm tra file tải về (bản .exe lấy từ máy chủ)
 
     @property
@@ -283,14 +284,16 @@ def _check_source(app_dir: Path, session: requests.Session) -> UpdateInfo:
     tree = _get(session, f"{API}/git/trees/{sha}", params={"recursive": "1"}).json()
     diffs = local_differences(app_dir, tree.get("tree", []))
     info.changed_files = len(diffs)
-    info.available = bool(diffs)
+    # Đang chạy bản thử mới hơn nhánh main: không mời "cập nhật" về bản cũ
+    info.older = info.latest_version != "?" and is_newer(__version__, info.latest_version)
+    info.available = bool(diffs) and not info.older
     if info.available:
         info.changes = messages if found else messages[:10]
         if not found:
             info.note = f"{len(diffs)} file trên máy khác bản mới nhất."
             if knowns and len(messages) == len(commits):
                 info.note = "Bản trên máy đã cũ hơn 30 lần thay đổi. " + info.note
-    else:
+    elif not info.older:
         write_state(app_dir, commit=sha, version=info.latest_version)
         info.current_commit = sha
     return info

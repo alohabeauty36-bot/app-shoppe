@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
@@ -136,7 +137,7 @@ class HistoryTab(QWidget):
         h = self.jobs.horizontalHeader()
         h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         h.setStretchLastSection(True)
-        for col, w in ((J_ID, 50), (J_TIME, 135), (J_SHOP, 150), (J_PRODUCT, 260), (J_STATUS, 170),
+        for col, w in ((J_ID, 50), (J_TIME, 152), (J_SHOP, 150), (J_PRODUCT, 260), (J_STATUS, 170),
                        (J_PROBLEMS, 80)):
             self.jobs.setColumnWidth(col, w)
         _style_table(self.jobs)
@@ -181,12 +182,15 @@ class HistoryTab(QWidget):
         self.open_shot_btn = QPushButton(theme.icon("image"), " Mở ảnh lớn")
         self.open_shot_btn.setEnabled(False)
         self.open_shot_btn.clicked.connect(lambda: self._shot_path and _open_path(Path(self._shot_path)))
-        side = QWidget()
-        side_l = QVBoxLayout(side)
-        side_l.setContentsMargins(0, 0, 0, 0)
-        side_l.addWidget(self.step_detail, 1)
-        side_l.addWidget(self.shot_label, 2)
-        side_l.addWidget(self.open_shot_btn)
+        detail_page, shot_page = QWidget(), QWidget()
+        QVBoxLayout(detail_page).addWidget(self.step_detail)
+        shot_l = QVBoxLayout(shot_page)
+        shot_l.addWidget(self.shot_label, 1)
+        shot_l.addWidget(self.open_shot_btn)
+        self.side = QTabWidget()
+        self.side.addTab(detail_page, "Chi tiết bước")
+        self.side.addTab(shot_page, "Ảnh chụp")
+        self.side.currentChanged.connect(lambda _: QTimer.singleShot(0, self._fit_shot))
 
         steps_box = QWidget()
         steps_l = QVBoxLayout(steps_box)
@@ -196,26 +200,21 @@ class HistoryTab(QWidget):
 
         bottom = QSplitter(Qt.Orientation.Horizontal)
         bottom.addWidget(steps_box)
-        bottom.addWidget(side)
+        bottom.addWidget(self.side)
         bottom.setStretchFactor(0, 3)
         bottom.setStretchFactor(1, 2)
 
         split = QSplitter(Qt.Orientation.Vertical)
         split.addWidget(self.jobs)
         split.addWidget(bottom)
-        split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 3)
-
-        hint = QLabel("👉 Chờ bạn  ⚠ Cần kiểm tra  ✖ Lỗi  ✔ Xong — chọn một bước để xem chi tiết, "
-                      "cách xử lý và ảnh chụp tab Shopee (ô app điền viền đỏ).")
-        hint.setObjectName("Muted")
-        hint.setWordWrap(True)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 1)
+        split.setSizes([300, 300])
 
         layout = QVBoxLayout(self)
         layout.setSpacing(8)
         layout.addLayout(top_bar)
         layout.addWidget(self.summary, 0, Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(hint)
         layout.addWidget(split, 1)
 
         self._timer = QTimer(self)
@@ -379,9 +378,16 @@ class HistoryTab(QWidget):
     def _set_shot(self, path: str) -> None:
         self._shot_path = path if path and Path(path).exists() else ""
         self.open_shot_btn.setEnabled(bool(self._shot_path))
+        self.side.setTabEnabled(1, bool(self._shot_path))
         if not self._shot_path:
             self.shot_label.setPixmap(QPixmap())
             self.shot_label.setText("Chưa có ảnh chụp cho bước này")
+            return
+        self._fit_shot()
+
+    def _fit_shot(self) -> None:
+        """Thu ảnh cho vừa khung; gọi lại khi mở tab vì lúc ẩn chưa biết kích thước khung."""
+        if not self._shot_path:
             return
         pix = QPixmap(self._shot_path)
         w = max(200, self.shot_label.width() - 4)

@@ -189,9 +189,9 @@ class MainWindow(QMainWindow):
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(True)
         header.setSortIndicator(C_ID, Qt.SortOrder.AscendingOrder)
-        for col, width in ((C_ID, 56), (C_NAME, 210), (C_GROUP, 110), (C_STAFF, 100), (C_PROXY, 190),
-                           (C_CHECK, 130), (C_IP, 120), (C_COUNTRY, 76), (C_LATENCY, 76),
-                           (C_BROWSER, 120), (C_LAST, 140)):
+        for col, width in ((C_ID, 50), (C_NAME, 170), (C_GROUP, 88), (C_STAFF, 88), (C_PROXY, 165),
+                           (C_CHECK, 122), (C_IP, 112), (C_COUNTRY, 80), (C_LATENCY, 72),
+                           (C_BROWSER, 112), (C_LAST, 140)):
             self.table.setColumnWidth(col, width)
         self.table.doubleClicked.connect(lambda _: self.open_selected())
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)

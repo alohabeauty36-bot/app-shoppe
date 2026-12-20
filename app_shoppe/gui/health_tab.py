@@ -225,8 +225,8 @@ class HealthTab(QWidget):
         h.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         h.setStretchLastSection(True)
         h.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        for col, w in ((H_SHOP, 170), (H_GROUP, 90), (H_LEVEL, 105), (H_PROXY, 120), (H_LOGIN, 140), (H_LIVE, 80),
-                       (H_VIOL, 70), (H_REVIEW, 80), (H_PENALTY, 85), (H_24H, 140), (H_SCHED, 90), (H_AT, 140)):
+        for col, w in ((H_SHOP, 160), (H_GROUP, 84), (H_LEVEL, 100), (H_PROXY, 110), (H_LOGIN, 120), (H_LIVE, 82),
+                       (H_VIOL, 82), (H_REVIEW, 88), (H_PENALTY, 98), (H_24H, 165), (H_SCHED, 90), (H_AT, 140)):
             self.table.setColumnWidth(col, w)
         self.table.itemSelectionChanged.connect(self._show_detail)
         self.empty = EmptyState(self.table, "store", "Chưa có shop nào", "Thêm profile ở trang Profile / Shop.")
@@ -252,6 +252,11 @@ class HealthTab(QWidget):
         self._refresh_timer.timeout.connect(self.refresh)
         main.posting.job_changed.connect(lambda _: self._refresh_timer.start())
         main.signals.check_done.connect(lambda *_: self._refresh_timer.start())
+        self.refresh()
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        """Mở trang là tính lại: danh sách shop có thể vừa thêm, xóa ở trang Profile."""
+        super().showEvent(event)
         self.refresh()
 
     # ------------------------------------------------------------------ dữ liệu

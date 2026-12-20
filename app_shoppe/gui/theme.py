@@ -191,6 +191,8 @@ class PillDelegate(QStyledItemDelegate):
 
 # ---------------------------------------------------------------- stylesheet
 CHECK_SVG = (ASSETS / "check.svg").as_posix()
+DOWN_SVG = (ASSETS / "chevron-down.svg").as_posix()
+UP_SVG = (ASSETS / "chevron-up.svg").as_posix()
 QSS = f"""
 QMainWindow, QDialog {{ background: {BG}; }}
 QWidget {{ color: {TEXT}; }}
@@ -201,7 +203,7 @@ QToolTip {{ background: {SIDEBAR}; color: white; border: none; padding: 6px 8px;
 #SideBar QLabel {{ color: {SIDEBAR_TEXT}; background: transparent; }}
 #BrandName {{ color: white; font-size: 15px; font-weight: 700; }}
 #BrandSub {{ color: #8B93A5; font-size: 11px; }}
-#SideSection {{ color: #6E778A; font-size: 10px; font-weight: 700; letter-spacing: 1px; padding: 12px 4px 4px 14px; }}
+#SideSection {{ color: #8B93A5; font-size: 12px; padding: 12px 4px 4px 14px; }}
 #NavButton {{
     color: {SIDEBAR_TEXT}; background: transparent; border: none; border-radius: 8px;
     text-align: left; padding: 9px 12px; font-size: 13px;
@@ -288,7 +290,17 @@ QCheckBox:disabled {{ color: #8A92A0; }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QPlainTextEdit:focus, QTextEdit:focus {{
     border-color: {PRIMARY};
 }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
+QComboBox::drop-down {{ border: none; width: 26px; }}
+QComboBox::down-arrow {{ image: url("{DOWN_SVG}"); width: 14px; height: 14px; }}
+QSpinBox, QDoubleSpinBox, QDateTimeEdit {{ padding-right: 24px; }}
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
+    subcontrol-origin: border; width: 22px; border: none; border-left: 1px solid {BORDER}; background: transparent;
+}}
+QAbstractSpinBox::up-button {{ subcontrol-position: top right; border-top-right-radius: 6px; }}
+QAbstractSpinBox::down-button {{ subcontrol-position: bottom right; border-bottom-right-radius: 6px; }}
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{ background: #EEF0F4; }}
+QAbstractSpinBox::up-arrow {{ image: url("{UP_SVG}"); width: 10px; height: 10px; }}
+QAbstractSpinBox::down-arrow {{ image: url("{DOWN_SVG}"); width: 10px; height: 10px; }}
 QComboBox QAbstractItemView {{
     background: {SURFACE}; border: 1px solid {BORDER}; selection-background-color: {PRIMARY_SOFT};
     selection-color: {TEXT}; outline: none; padding: 4px;
@@ -312,18 +324,22 @@ QTableCornerButton::section {{ background: #F8F9FB; border: none; }}
 
 /* ---- tab trong hộp thoại */
 QTabWidget::pane {{ border: 1px solid {BORDER}; border-radius: 8px; background: {SURFACE}; top: -1px; }}
-QTabBar::tab {{ background: transparent; padding: 7px 14px; border: none; color: {MUTED}; }}
+QTabBar::tab {{ background: transparent; padding: 8px 14px; border: none; border-bottom: 2px solid transparent; color: {MUTED}; }}
+QTabBar::tab:disabled {{ color: #A9AFBA; }}
 QTabBar::tab:selected {{ color: {PRIMARY}; border-bottom: 2px solid {PRIMARY}; font-weight: 600; }}
 QTabBar::tab:hover {{ color: {TEXT}; }}
 
-QGroupBox {{ border: 1px solid {BORDER}; border-radius: 8px; margin-top: 14px; padding: 10px 8px 8px 8px;
+QGroupBox {{ border: 1px solid {BORDER}; border-radius: 8px; margin-top: 26px; padding: 10px 8px 8px 8px;
             background: {SURFACE}; font-weight: 600; }}
-QGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; color: {MUTED}; }}
+QGroupBox::title {{ subcontrol-origin: margin; subcontrol-position: top left; padding: 3px 4px; color: {TEXT}; }}
+QGroupBox::indicator {{ width: 16px; height: 16px; border: 1px solid #BFC5CF; border-radius: 4px; background: white; }}
+QGroupBox::indicator:hover {{ border-color: {PRIMARY}; }}
+QGroupBox::indicator:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; image: url("{CHECK_SVG}"); }}
 
 QCheckBox, QRadioButton {{ spacing: 7px; background: transparent; }}
-QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid #BFC5CF; border-radius: 4px; background: white; }}
-QCheckBox::indicator:hover {{ border-color: {PRIMARY}; }}
-QCheckBox::indicator:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; image: url("{CHECK_SVG}"); }}
+QCheckBox::indicator, QTableView::indicator {{ width: 16px; height: 16px; border: 1px solid #BFC5CF; border-radius: 4px; background: white; }}
+QCheckBox::indicator:hover, QTableView::indicator:hover {{ border-color: {PRIMARY}; }}
+QCheckBox::indicator:checked, QTableView::indicator:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; image: url("{CHECK_SVG}"); }}
 QCheckBox::indicator:disabled {{ background: #F1F2F5; border-color: #D5D9E0; }}
 QCheckBox::indicator:checked:disabled {{ background: #F5B9A3; border-color: #F5B9A3; }}
 QRadioButton::indicator {{ width: 14px; height: 14px; border: 1px solid #BFC5CF; border-radius: 8px; background: white; }}

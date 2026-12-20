@@ -134,7 +134,7 @@ def apply_recording(rec: dict, cfg: dict) -> tuple[dict, list[str], list[str]]:
 def learn_from_file(path: Path | str) -> tuple[list[str], list[str], Path]:
     """Áp dụng file ghi thao tác vào cấu hình. Trả về (đã học, còn thiếu, file sao lưu cấu hình cũ)."""
     rec = load_recording(path)
-    current = load_config()  # tạo file nếu chưa có
+    current = load_config(remote=False)  # tạo file nếu chưa có; không chép phần của máy chủ vào file trên máy
     new_cfg, learned, missing = apply_recording(rec, current)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     rec_dir = paths.data_dir() / "recordings"

@@ -127,6 +127,9 @@ def default_state() -> dict:
                                         "Trà gừng túi lọc Mộc Tâm làm ấm bụng 20 gói"], 2, 15, 2, 99000),
             product("ngu-coc-hat-sen", "Ngũ cốc", ["Ngũ cốc hạt sen Mộc Tâm hộp 500g"], 1, 12, 0, 189000),
         ],
+        # Cài đặt người bán đặt từ trang quản trị (docs/API.md, mục 2). Thử: thêm vào "settings", vd
+        # "post_pace_per_day": {"value": 5, "locked": True}
+        "config": {"version": "thu", "settings": {}, "form": {}, "contact": ""},
         "app": {"version": "0.0.1", "url": "", "sha256": "", "notes": [], "published_at": _in_days(0)},
     }
 
@@ -235,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
         token = secrets.token_urlsafe(32)
         self.state["tokens"][token_key(token)] = (name, device)
         self.server.save_tokens()
-        self.ok({"token": token, "account": self.public(name, acc)})
+        self.ok({"token": token, "account": self.public(name, acc), "config": self.state["config"]})
 
     def do_GET(self) -> None:  # noqa: N802
         url = urlparse(self.path)
@@ -254,7 +257,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         limits = PLANS[acc["plan"]]["limits"]
         if path == "/v1/me":
-            self.ok({"account": self.public(acc["username"], acc)})
+            self.ok({"account": self.public(acc["username"], acc), "config": self.state["config"]})
         elif path == "/v1/products":
             qs = parse_qs(url.query)
             page, per = int(qs.get("page", ["1"])[0]), int(qs.get("per_page", ["100"])[0])

@@ -15,6 +15,7 @@ App Windows (Python 3.12, PySide6, Playwright) quản lý nhiều shop Shopee, m
 
 - `config.API_URL` trống: chế độ nội bộ, không đăng nhập, mọi chức năng như trước.
 - Có địa chỉ: phải đăng nhập, áp giới hạn theo gói, có Kho sản phẩm. API theo `docs/API.md`; đổi hợp đồng API thì sửa cả tài liệu và `tools/mock_api.py`.
+- Cài đặt do người bán đặt từ trang quản trị: `remote_config.py`, tên mục khớp `config/app_settings.php` bên repo `api_products`. Thêm cài đặt mới trong app thì thêm cả hai nơi, và khóa ô bằng `widgets.lock_managed`.
 - Giới hạn gói đọc từ `account.Limits`, không viết cứng số trong giao diện.
 
 ## Quy tắc đăng

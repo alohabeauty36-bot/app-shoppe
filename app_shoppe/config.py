@@ -14,10 +14,6 @@ from urllib.parse import urlparse
 # Điền địa chỉ API thật vào đây trước khi đóng gói .exe giao cho khách, vd "https://api.tenmien.vn/v1"
 API_URL = ""
 
-# Hiện ở trang đăng nhập và hộp thoại Tài khoản
-SUPPORT_TEXT = "Chưa có tài khoản hoặc hết hạn? Liên hệ người bán phần mềm."
-RENEW_TEXT = "Cần gia hạn hoặc đổi gói? Liên hệ người bán phần mềm."
-
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 
 

@@ -33,9 +33,11 @@ from PySide6.QtWidgets import (
 from .. import pacing, variants
 from ..db import Database, Profile
 from ..products import Product, has_errors, parse_int, validate
+from ..remote_config import LOCKED_TIP
 from ..shopee_poster import PostOptions
 from .posting import variation_from_settings
 from .product_editor import ProductDialog  # noqa: F401  (Thêm/Sửa sản phẩm, chia mục)
+from .widgets import lock_managed, managed_note
 
 
 def _buttons(dialog, ok_text="Lưu") -> QDialogButtonBox:
@@ -173,6 +175,7 @@ class PostDialog(QDialog):
         layout.addLayout(quick)
         layout.addWidget(self.table, 1)
         layout.addWidget(self.option_tabs)
+        layout.addWidget(self._lock_managed())
         layout.addWidget(self.estimate)
         layout.addWidget(buttons)
 
@@ -189,6 +192,23 @@ class PostDialog(QDialog):
         self.table.itemChanged.connect(lambda _: self._estimate_timer.start())
         self.skip_saved.toggled.connect(lambda _: self._estimate_timer.start())
         self._update_estimate()
+
+    def _lock_managed(self) -> QLabel:
+        """Khóa các ô người bán phần mềm đặt bắt buộc."""
+        managed = (("post_default_price", self.default_price), ("post_default_stock", self.default_stock),
+                   ("post_brand", self.brand), ("post_tabs_per_profile", self.tabs_spin),
+                   ("post_check_existing", self.check_existing), ("post_auto_save", self.auto_save),
+                   ("post_save_mode", self.save_mode), ("post_pace_per_day", self.per_day),
+                   ("post_pace_gap_min", self.gap_min, self.gap_max), ("post_pace_start", self.win_start, self.win_end),
+                   ("post_var_spin", self.var_spin), ("post_var_shuffle", self.var_shuffle),
+                   ("post_var_price_pct", self.var_pct), ("post_var_price_round", self.var_round))
+        lock_managed(self.db, *managed)
+        if "post_pace" in self.db.locked_settings:
+            # Khóa riêng ô tích, không khóa cả khung vì các ô bên trong có thể vẫn được đổi
+            on = self.pace_box.isChecked()
+            self.pace_box.toggled.connect(lambda now: now != on and self.pace_box.setChecked(on))
+            self.pace_box.setToolTip(LOCKED_TIP)
+        return managed_note(self.db, "post_pace", *(m[0] for m in managed))
 
     # -------------------------------------------------------------- đăng theo nhịp
     def _build_pace(self) -> QGroupBox:

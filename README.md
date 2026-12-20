@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.18.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.19.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -51,6 +51,15 @@ Chức năng này **mặc định tắt**: dòng `API_URL` trong `app_shoppe/con
 - **Vượt số shop** (vd hạ từ VIP xuống Thường): các shop thêm trước được dùng, shop còn lại ghi "Ngoài gói", không bị xóa.
 - **Đồng bộ kho** (trang Sản phẩm, cạnh ô tìm kiếm): lấy sản phẩm bạn chia sẻ cho tài khoản. Cột ảnh ghi "Kho". Ảnh, video chỉ tải từ Google Drive khi đăng, giữ tạm trong `data/media_cache` (tối đa khoảng 3 GB, tự dọn).
 - Khách sửa được giá, kho hàng, SKU, ngành hàng của sản phẩm kho; đồng bộ không ghi đè.
+
+### Người bán chỉnh cài đặt từ xa (từ 0.19.0)
+
+Trang quản trị (repo `api_products`, mục **Cài đặt app**) đổi được cài đặt của mọi app, theo gói hoặc riêng một tài khoản: cách đăng, nhịp đăng, nội dung theo shop, trình duyệt, proxy, loại tin Telegram, cách điền form Shopee.
+
+- App nhận khi đăng nhập, khi mở app và 30 phút một lần. Nhận được thì báo ở thanh dưới cùng. Mất mạng thì dùng cài đặt nhận lần trước.
+- Mục **bắt buộc** bị mờ trong app và áp cho cả lượt đăng đã xếp lịch. Mục **đặt sẵn** đổi theo mỗi khi người bán đổi, khách vẫn chỉnh lại được.
+- Phần sửa cách điền form đè lên `data/shopee_form.json`, không ghi vào file đó.
+- Chế độ nội bộ (không có `API_URL`) không dùng phần này.
 
 **Chạy thử không cần máy chủ thật:** bấm đúp **`CHAY_THU.bat`**: app mở cùng máy chủ giả lập, đóng app là dừng. Tạo tài khoản quản trị của riêng bạn để chạy thử: `.runtime\venv\Scripts\python.exe tools\mock_api.py --add-admin ten@gmail.com` (hỏi mật khẩu, chỉ lưu dạng băm trong `data`). Muốn chạy máy chủ riêng: mở cmd trong thư mục app, chạy `.runtime\venv\Scripts\python.exe tools\mock_api.py`. Mở cmd thứ hai: `set APP_SHOPPE_API=http://127.0.0.1:8787/v1` rồi `RUN.bat`. Tài khoản mẫu `thuong`, `vip`, `hethan`, `khoa`, mật khẩu `demo1234`. Ảnh và video mẫu là file giả, đừng đăng lên shop thật.
 
@@ -380,6 +389,7 @@ app_shoppe/
   secret.py         mã hóa mật khẩu (DPAPI)
   csv_io.py         nhập/xuất CSV
   config.py         địa chỉ máy chủ tài khoản (trống = chế độ nội bộ)
+  remote_config.py  cài đặt người bán đặt từ trang quản trị: kiểm tra, áp vào máy, khóa mục bắt buộc
   account.py        tài khoản: gọi API, gói Thường / VIP, nhớ phiên, dùng tạm khi mất mạng
   library.py        Kho sản phẩm: đồng bộ, tải ảnh / video từ Google Drive, bộ nhớ tạm
   learn.py          học cách điền form từ file ghi thao tác của extension

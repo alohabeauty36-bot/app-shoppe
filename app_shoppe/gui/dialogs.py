@@ -31,6 +31,7 @@ from .. import notify
 from ..browser import CHANNEL_LABELS
 from ..db import DEFAULT_START_URL, Database, Profile
 from ..proxy import ProxyCheckResult, ProxyFormatError, check_proxy, parse_proxy
+from .widgets import lock_managed, managed_note
 
 PROXY_HINT = "1.2.3.4:8080:user:pass  hoặc  http://user:pass@1.2.3.4:8080  hoặc  socks5://1.2.3.4:1080"
 
@@ -263,6 +264,13 @@ class SettingsDialog(QDialog):
 
         layout = QVBoxLayout(self)
         layout.addWidget(self.tabs)
+        managed = (("browser_channel", self.channel_combo), ("open_delay_sec", self.delay_spin),
+                   ("check_workers", self.workers_spin), ("check_before_open", self.check_before_open),
+                   ("tg_on_batch", self.tg_on_batch), ("tg_on_problem", self.tg_on_problem),
+                   ("tg_on_health", self.tg_on_health), ("tg_daily", self.tg_daily),
+                   ("tg_daily_time", self.tg_daily_time))
+        lock_managed(db, *managed)
+        layout.addWidget(managed_note(db, *(m[0] for m in managed)))
         layout.addWidget(buttons)
 
     # -------------------------------------------------------------- Telegram

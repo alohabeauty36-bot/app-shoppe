@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from .. import APP_NAME, __version__, config, paths, updater
 from . import theme
+from .widgets import lock_managed
 
 log = logging.getLogger(__name__)
 
@@ -151,6 +152,7 @@ class UpdateDialog(QDialog):
         self.auto_check.setChecked(main.db.get_setting("auto_check_update") != "0")
         self.auto_check.toggled.connect(
             lambda on: main.db.set_setting("auto_check_update", "1" if on else "0"))
+        lock_managed(main.db, ("auto_check_update", self.auto_check))
 
         self.btn_check = QPushButton(theme.icon("refresh"), " Kiểm tra lại")
         self.btn_check.clicked.connect(self.start_check)

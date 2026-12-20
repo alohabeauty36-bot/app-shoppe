@@ -22,7 +22,7 @@ Làm theo thứ tự 1, 2, 3 là đã có trang đăng nhập chạy thật. 4 v
 - Địa chỉ gốc, ví dụ `https://api.tenmien.vn/v1`. **Bắt buộc https**, app từ chối http.
 - Gửi và nhận JSON, mã hóa UTF-8.
 - Trừ `/auth/login` và `/app/latest`, mọi API đều có header `Authorization: Bearer <token>`.
-- App gửi kèm header `X-App-Version`, ví dụ `0.18.0`.
+- App gửi kèm header `X-App-Version`, ví dụ `0.19.0`.
 - Ngày giờ theo ISO 8601 có múi giờ, ví dụ `2027-01-31T23:59:59+07:00`.
 - App bỏ qua các trường lạ, nên bạn thêm trường mới lúc nào cũng được.
 
@@ -60,11 +60,11 @@ App gửi:
   "password": "matkhau",
   "device_id": "5f0c9a3be1d24c7799aa01bc23de45f6",
   "device_name": "DESKTOP-AN",
-  "app_version": "0.18.0"
+  "app_version": "0.19.0"
 }
 ```
 
-Máy chủ trả `200`:
+Máy chủ trả `200`, kèm `config` như ở mục 2:
 
 ```json
 {
@@ -119,9 +119,57 @@ Trang đăng nhập hiện **mã máy** dạng `5F0C-9A3B`, là 8 ký tự đầ
 
 ## 2. Thông tin tài khoản: `GET /me`
 
-Trả `200` với `{"account": {...}}`, cấu trúc giống hệt `account` ở API đăng nhập.
+Trả `200` với `{"account": {...}, "config": {...}}`. `account` giống hệt ở API đăng nhập.
 
 Mỗi lần gọi đều kiểm tra lại khóa, hết hạn và token. Nhờ vậy khi bạn khóa hoặc nâng gói một tài khoản, app của khách cập nhật trong vòng 30 phút. Khách bấm **Tài khoản → Kiểm tra lại** thì cập nhật ngay.
+
+### Cài đặt app từ trang quản trị: `config`
+
+Cả `/auth/login` và `/me` trả kèm `config`, từ app 0.19.0. App hỏi `/me` khi mở và 30 phút một lần, nên đổi cài đặt ở trang quản trị là tới máy khách trong vòng 30 phút.
+
+```json
+{
+  "account": {"...": "như trên"},
+  "config": {
+    "version": "a1b2c3d4e5f6",
+    "settings": {
+      "post_brand": {"value": "Trà Mộc Tâm", "locked": true},
+      "post_pace_gap": {"value": [3, 8], "locked": false}
+    },
+    "form": {"next_buttons": ["Tiếp theo", "Tiếp tục"]},
+    "contact": "Zalo 09xx"
+  }
+}
+```
+
+| Trường | Ghi chú |
+|---|---|
+| `version` | Đổi khi nội dung đổi. App không dùng, máy chủ dùng để biết máy nào đã nhận |
+| `settings` | Chỉ gồm các mục người bán đặt. Không có mục nào thì `{}` |
+| `settings.*.locked` | `true`: app luôn dùng giá trị này và khóa ô tương ứng. `false`: app ghi vào máy khách mỗi khi giá trị đổi, khách vẫn chỉnh lại được |
+| `form` | Phần đè lên `data/shopee_form.json` của app, dùng khi Shopee đổi giao diện. Địa chỉ trang phải thuộc `shopee.vn` |
+| `contact` | Hiện ở trang đăng nhập và hộp thoại Tài khoản. Trống thì app ghi "người bán phần mềm" |
+
+Các mục trong `settings`:
+
+| Mục | Giá trị |
+|---|---|
+| `post_brand` | Chữ, tối đa 80 ký tự |
+| `post_default_price`, `post_default_stock` | Số nguyên hoặc `null` |
+| `post_check_existing`, `post_auto_save`, `post_pace`, `post_var_spin`, `post_var_shuffle`, `check_before_open`, `auto_check_update`, `tg_on_batch`, `tg_on_problem`, `tg_on_health`, `tg_daily` | `true` hoặc `false` |
+| `post_save_mode` | `show`, `hide` |
+| `post_tabs_per_profile` | 1 đến 10 |
+| `post_pace_per_day` | 0 đến 500, 0 là không giới hạn |
+| `post_pace_gap` | `[từ, đến]`, phút, 0 đến 240 |
+| `post_pace_window` | `["08:00", "22:00"]` |
+| `post_var_price_pct` | 0 đến 20 |
+| `post_var_price_round` | `"100"`, `"500"`, `"1000"`, `"5000"` |
+| `browser_channel` | `chrome`, `msedge`, `chromium` |
+| `open_delay_sec` | 0 đến 120 |
+| `check_workers` | 1 đến 32 |
+| `tg_daily_time` | `"21:00"` |
+
+App bỏ qua từng mục lạ hoặc sai kiểu, các mục còn lại vẫn áp dụng. Thiếu hẳn `config` thì app giữ cài đặt nhận lần trước. Bot token, Chat ID và proxy của khách không điều khiển được từ máy chủ.
 
 ## 3. Đăng xuất: `POST /auth/logout`
 
@@ -251,13 +299,14 @@ File zip lấy từ mục Release trên GitHub (`AppShoppe-windows.zip`) rồi �
 | `product_contents` | product_id, batch_id, thứ tự, name, description |
 | `product_media` | product_id, loại (cover, image, video), drive_file_id, name, size, thứ tự |
 | `product_access` | account_id, product_id. Chỉ cần nếu mỗi khách thấy kho khác nhau |
+| `app_settings` | scope (mọi khách, gói, tài khoản), name, mode, value |
 
 Trang quản trị của bạn cần tối thiểu: tạo tài khoản, đổi gói, gia hạn, khóa, đặt lại mật khẩu, xóa máy cũ, thêm sản phẩm và đợt nội dung. Tài khoản `admin` đầu tiên tạo thẳng trong database. `admin` trong app chỉ mở hết chức năng; việc quản lý tài khoản khách nằm ở trang quản trị này.
 
 ## Kiểm tra trước khi nối vào app
 
 ```bash
-curl -X POST https://api.tenmien.vn/v1/auth/login -H "Content-Type: application/json" -d '{"username":"thu","password":"...","device_id":"may-thu-1","device_name":"PC","app_version":"0.18.0"}'
+curl -X POST https://api.tenmien.vn/v1/auth/login -H "Content-Type: application/json" -d '{"username":"thu","password":"...","device_id":"may-thu-1","device_name":"PC","app_version":"0.19.0"}'
 curl https://api.tenmien.vn/v1/me -H "Authorization: Bearer <token>"
 curl "https://api.tenmien.vn/v1/products?page=1&per_page=100" -H "Authorization: Bearer <token>"
 curl https://api.tenmien.vn/v1/products/<id>/media -H "Authorization: Bearer <token>"

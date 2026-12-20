@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .. import pacing, variants
+from .. import pacing, remote_config, variants
 from ..account import UNLIMITED
 from ..db import (
     JOB_ACTIVE,
@@ -165,7 +165,7 @@ class PostingController(QObject):
     # ------------------------------------------------------------------ giới hạn theo gói
     def _plan_variation(self, var: variants.Variation | None) -> variants.Variation:
         """Gói không có "nhiều tên, mô tả": mọi shop dùng bộ nội dung / cách viết đầu tiên."""
-        var = var or variants.Variation()
+        var = remote_config.force_variation(self.db, var or variants.Variation())
         if getattr(self.main, "limits", UNLIMITED).multi_content:
             return var
         return replace(var, spin=False)
@@ -180,7 +180,11 @@ class PostingController(QObject):
         """Tạo các lượt đăng. Trả về (số lượt tạo, số lượt bỏ qua vì đã đăng / đã có trong lịch chờ)."""
         self.last_batch = batch or uuid.uuid4().hex[:12]
         req = replace(req, profile_ids=[i for i in req.profile_ids if not self._blocked(i)],
-                      variation=self._plan_variation(req.variation))
+                      variation=self._plan_variation(req.variation),
+                      options=remote_config.force_options(self.db, req.options),
+                      pace=req.pace and remote_config.force_pace(self.db, req.pace),
+                      default_price=remote_config.force_default(self.db, "post_default_price", req.default_price),
+                      default_stock=remote_config.force_default(self.db, "post_default_stock", req.default_stock))
         if req.pace is not None:
             return self._schedule(req)
         cfg = load_config()
@@ -308,7 +312,7 @@ class PostingController(QObject):
         for pid, rows in by_profile.items():
             row = rows[0]
             info = decode_options(row["options"])
-            pace = pacing.PaceConfig.from_dict(info.get("pace"))
+            pace = remote_config.force_pace(self.db, pacing.PaceConfig.from_dict(info.get("pace")))
             if not info.get("force"):
                 started = [t for t in (pacing.parse_time(x) for x in self.db.started_times(
                     pid, (now - timedelta(days=2)).strftime("%Y-%m-%d"))) if t is not None]
@@ -346,8 +350,10 @@ class PostingController(QObject):
         if name != row["product_name"]:     # sản phẩm đã đổi tên (hoặc kho sang đợt mới) sau khi xếp lịch
             self.db.set_job_product_name(job_id, name)
         self.db.mark_started(job_id, "Đến giờ chạy")
-        need_open = self._launch(job_id, product, pid, info.get("price"), info.get("stock"), info["opts"],
-                                 load_config(), variation)
+        need_open = self._launch(job_id, product, pid,
+                                 remote_config.force_default(self.db, "post_default_price", info.get("price")),
+                                 remote_config.force_default(self.db, "post_default_stock", info.get("stock")),
+                                 remote_config.force_options(self.db, info["opts"]), load_config(), variation)
         self.job_changed.emit(job_id)
         if need_open:
             accepted = self.main.open_ids([pid], interactive=False, allow_no_proxy=bool(info.get("allow_no_proxy")))

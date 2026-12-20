@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, __version__, config
+from .. import APP_NAME, __version__, config, remote_config
 from ..account import (
     UNLIMITED, USERNAME_KEY, Account, ApiClient, ApiError, Limits, FULL_PLANS, StoredSession, clear_session, device_id,
     load_session, save_session, short_device_id, utcnow,
@@ -38,6 +38,7 @@ class AccountController(QObject):
     """Giữ phiên đăng nhập. Gọi mạng ở luồng nền, báo kết quả về luồng giao diện."""
 
     changed = Signal()          # thông tin tài khoản / gói vừa đổi
+    config_changed = Signal()   # người bán vừa đổi cài đặt app từ trang quản trị
     locked = Signal(str)        # mất quyền dùng (hết hạn, bị khóa, đăng nhập máy khác...)
     _finished = Signal(object, object, object)
 
@@ -46,6 +47,7 @@ class AccountController(QObject):
         self.db = db
         self.client = client or ApiClient(config.api_url())
         self.device = device_id(db)
+        remote_config.restore(db)
         self.account: Account | None = None
         self.remember = True
         self.verified_at = None
@@ -85,12 +87,16 @@ class AccountController(QObject):
     def _accept(self, account: Account, offline: bool = False) -> None:
         self.account = account
         self.offline = offline
+        new_config = False
         if not offline:
+            new_config = remote_config.apply(self.db, self.client.config)
             self.verified_at = utcnow()
             if self.remember:
                 save_session(self.db, StoredSession(self.client.token, account, self.verified_at))
         self.timer.start()
         self.changed.emit()
+        if new_config:
+            self.config_changed.emit()
 
     def _forget(self) -> None:
         self._generation += 1
@@ -303,7 +309,7 @@ class LoginDialog(QDialog):
         lay.addWidget(self.bar)
         lay.addWidget(self.busy)
         lay.addStretch(1)
-        support = QLabel(config.SUPPORT_TEXT)
+        support = QLabel(remote_config.support_text(self.ctl.db))
         support.setObjectName("PageSubtitle")
         support.setWordWrap(True)
         lay.addWidget(support)
@@ -412,7 +418,7 @@ class AccountDialog(QDialog):
             self.values[key] = val
             self.grid.addWidget(lab, row, 0)
             self.grid.addWidget(val, row, 1)
-        self.status = QLabel(config.RENEW_TEXT)
+        self.status = QLabel(remote_config.renew_text(ctl.db))
         self.status.setObjectName("PageSubtitle")
         self.status.setWordWrap(True)
         self.btn_refresh = QPushButton(theme.icon("refresh"), " Kiểm tra lại")

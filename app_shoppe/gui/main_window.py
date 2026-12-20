@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, __version__, config, csv_io, library, paths, updater
+from .. import APP_NAME, __version__, csv_io, library, paths, remote_config, updater
 from ..account import FULL_PLANS, UNLIMITED, Limits
 from ..backup import backup
 from ..browser import CHANNEL_LABELS, BrowserError, BrowserManager
@@ -242,6 +242,7 @@ class MainWindow(QMainWindow):
         if self.account is not None:
             self.account_card = self.tabs.add_account_card(self.open_account)
             self.account.changed.connect(self._on_account_changed)
+            self.account.config_changed.connect(self._on_remote_config)
             self.account.locked.connect(self._on_account_locked)
             self._show_account()
         self.setCentralWidget(self.tabs)
@@ -272,7 +273,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(
                 self, "Đủ số shop của gói",
                 f"Gói {self.account.account.plan_name} quản lý tối đa {cap} shop, bạn đang có "
-                f"{len(self.profiles)}.\n{config.RENEW_TEXT}")
+                f"{len(self.profiles)}.\n{remote_config.renew_text(self.db)}")
         return room
 
     def media_loader(self, product, frame: str):
@@ -293,6 +294,10 @@ class MainWindow(QMainWindow):
     def _on_account_changed(self) -> None:
         self._show_account()
         self.schedule_refresh()
+
+    def _on_remote_config(self) -> None:
+        self._apply_workers()
+        self.status("Đã nhận cài đặt mới từ người bán phần mềm")
 
     def open_account(self) -> None:
         from .login import AccountDialog
@@ -905,12 +910,15 @@ class MainWindow(QMainWindow):
     def open_settings(self) -> None:
         dlg = SettingsDialog(self, self.db)
         if dlg.exec():
-            workers = self.db.get_int_setting("check_workers", 1)
-            if workers != self.executor._max_workers:
-                old = self.executor
-                self.executor = ThreadPoolExecutor(max_workers=workers)
-                old.shutdown(wait=False)
+            self._apply_workers()
             self.status("Đã lưu cài đặt")
+
+    def _apply_workers(self) -> None:
+        workers = self.db.get_int_setting("check_workers", 1)
+        if workers != self.executor._max_workers:
+            old = self.executor
+            self.executor = ThreadPoolExecutor(max_workers=workers)
+            old.shutdown(wait=False)
 
     # ================================================================== cập nhật / giới thiệu
     def _cleanup_update_files(self) -> None:

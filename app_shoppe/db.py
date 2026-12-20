@@ -258,6 +258,7 @@ class Database:
         self._lock = threading.RLock()
         self.conn = sqlite3.connect(self.path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
+        self.locked_settings: frozenset[str] = frozenset()     # mục người bán bắt buộc (remote_config.py)
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
         self._migrate()
@@ -773,6 +774,8 @@ class Database:
             return max(minimum, int(DEFAULT_SETTINGS.get(key, "0")))
 
     def set_setting(self, key: str, value: str) -> None:
+        if key in self.locked_settings:
+            return
         with self._lock:
             self.conn.execute(
                 "INSERT INTO settings(key, value) VALUES(?, ?) "

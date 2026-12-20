@@ -210,6 +210,7 @@ class ApiClient:
     def __init__(self, base_url: str, token: str = "", session: requests.Session | None = None):
         self.base_url = base_url.rstrip("/")
         self.token = token
+        self.config: dict | None = None     # phần "config" máy chủ trả gần nhất (remote_config.py)
         self._session = session
 
     def request(self, method: str, path: str, body: dict | None = None, params: dict | None = None,
@@ -262,10 +263,14 @@ class ApiClient:
             raise ApiError("BAD_RESPONSE", "Máy chủ không trả mã phiên đăng nhập (token).", temporary=True)
         account = Account.from_dict(data.get("account"))
         self.token = token
+        self.config = data.get("config")
         return account
 
     def me(self) -> Account:
-        return Account.from_dict(self.request("GET", "/me").get("account"))
+        data = self.request("GET", "/me")
+        account = Account.from_dict(data.get("account"))
+        self.config = data.get("config")
+        return account
 
     def logout(self) -> None:
         self.request("POST", "/auth/logout")

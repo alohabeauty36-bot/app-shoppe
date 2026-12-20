@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
+from urllib.parse import urlsplit
 
 from . import images as imgs
 from . import library
@@ -199,7 +200,43 @@ def config_path() -> Path:
     return paths.data_dir() / "shopee_form.json"
 
 
-def load_config() -> dict:
+_remote_form: dict = {}
+
+
+def set_remote_form(form: dict | None) -> None:
+    """Phần sửa cách điền form do người bán gửi từ trang quản trị (remote_config.py)."""
+    global _remote_form
+    _remote_form = form if isinstance(form, dict) else {}
+
+
+def _fit(base: dict, override: dict) -> dict:
+    """Bỏ các mục sai kiểu so với cấu hình đang có và địa chỉ ngoài Shopee, để một chỗ viết sai không làm hỏng app."""
+    out = {}
+    for k, v in override.items():
+        cur = base.get(k)
+        if isinstance(cur, dict) and isinstance(v, dict):
+            out[k] = _fit(cur, v)
+            continue
+        number = isinstance(cur, (int, float)) and isinstance(v, (int, float)) and not isinstance(v, bool)
+        if cur is not None and not number and type(v) is not type(cur):
+            log.warning("Cấu hình form từ máy chủ: bỏ qua %s vì sai kiểu", k)
+            continue
+        if isinstance(v, str) and "://" in v:
+            u = urlsplit(v)
+            if u.scheme != "https" or not (u.hostname or "").endswith(".shopee.vn"):
+                log.warning("Cấu hình form từ máy chủ: bỏ qua %s vì không phải trang của Shopee", k)
+                continue
+        out[k] = v
+    return out
+
+
+def load_config(remote: bool = True) -> dict:
+    """Cấu hình form: mặc định của app, rồi file trên máy, rồi phần người bán gửi từ máy chủ."""
+    cfg = _load_local()
+    return _merge(cfg, _fit(cfg, _remote_form)) if remote and _remote_form else cfg
+
+
+def _load_local() -> dict:
     """Đọc file cấu hình form; chưa có thì tạo file mặc định để người dùng sửa."""
     path = config_path()
     if not path.exists():

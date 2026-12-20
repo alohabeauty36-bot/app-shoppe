@@ -17,7 +17,26 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..remote_config import LOCKED_TIP
 from . import theme
+
+
+def lock_managed(db, *pairs) -> None:
+    """Khóa các ô mà người bán phần mềm đặt bắt buộc. pairs: (khóa cài đặt, các ô của nó...)."""
+    for key, *widgets in pairs:
+        if key in db.locked_settings:
+            for w in widgets:
+                w.setEnabled(False)
+                w.setToolTip(LOCKED_TIP)
+
+
+def managed_note(db, *keys: str) -> QLabel:
+    """Dòng giải thích vì sao có ô bị mờ; ẩn khi không có mục nào bị khóa."""
+    note = QLabel("Ô bị mờ là mục do người bán phần mềm đặt.")
+    note.setObjectName("PageSubtitle")
+    if not any(k in db.locked_settings for k in keys):
+        note.hide()
+    return note
 
 
 # ====================================================================== thanh công cụ

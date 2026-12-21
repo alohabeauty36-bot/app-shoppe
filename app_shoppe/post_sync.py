@@ -11,6 +11,7 @@ import logging
 import re
 import threading
 import time
+from datetime import datetime, timedelta
 
 from .account import ApiClient, ApiError
 
@@ -20,6 +21,8 @@ log = logging.getLogger(__name__)
 SHOP_COOKIES = ("SPC_U", "SPC_SC_UD")
 SHOP_COOKIE_URLS = ["https://shopee.vn", "https://banhang.shopee.vn"]
 SINCE_KEY = "posts_since"
+OWNER_KEY = "posts_owner"       # tài khoản của mốc đọc lượt đăng, dấu shop và kết quả chưa gửi
+SHOP_CACHE = timedelta(hours=1)  # shop máy chủ vừa cho đăng: trong khoảng này không hỏi lại
 # Máy chủ chưa có API này (bản cũ) hoặc người bán đang tắt nó: không chặn khách
 SKIP_CODES = {"NOT_FOUND", "API_DISABLED", "HTTP_404", "HTTP_405"}
 
@@ -36,10 +39,36 @@ def shop_key_from_cookies(cookies: list[dict]) -> str:
     return ""
 
 
+def use_account(db, account_id: str) -> None:
+    """Gọi khi vào tài khoản. Máy chuyển sang tài khoản khác thì bỏ dữ liệu của tài khoản trước:
+    mốc đọc lượt đăng (không thì bỏ sót lượt của tài khoản mới), dấu shop đã được cho đăng
+    (không thì dùng nhầm khi mất mạng), kết quả chưa gửi (không gửi được bằng phiên của người khác)."""
+    old = db.get_setting(OWNER_KEY)
+    if old == account_id:
+        return
+    if old:
+        dropped = len(db.pending_post_reports(10_000))
+        db.drop_all_post_reports()
+        db.reset_shop_marks()
+        db.set_setting(SINCE_KEY, "0")
+        log.info("Đổi tài khoản phần mềm: bỏ %d kết quả lượt đăng chưa gửi của tài khoản trước", dropped)
+    db.set_setting(OWNER_KEY, account_id)
+
+
+def _fresh(ok_at: str) -> bool:
+    try:
+        return datetime.now() - datetime.strptime(ok_at, "%Y-%m-%d %H:%M:%S") < SHOP_CACHE
+    except ValueError:
+        return False
+
+
 def check_shop(client: ApiClient, db, profile_id: int, profile_name: str, key: str) -> str:
     """Khai shop với máy chủ. Trả về lý do không được đăng, '' = được."""
     if not key:
         return ""       # chưa đăng nhập Shopee: bước kiểm tra đăng nhập phía sau sẽ báo
+    known, ok_at = db.profile_shop(profile_id)
+    if known == key and _fresh(ok_at):
+        return ""       # vừa được cho đăng: đăng nhiều lượt liền nhau không phải hỏi lại mỗi lượt
     try:
         client.register_shop(key, profile_name)
     except ApiError as exc:

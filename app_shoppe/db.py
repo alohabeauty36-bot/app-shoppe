@@ -668,6 +668,17 @@ class Database:
             self.conn.executemany("DELETE FROM post_reports WHERE ref=?", [(r,) for r in refs])
             self.conn.commit()
 
+    def drop_all_post_reports(self) -> None:
+        with self._lock:
+            self.conn.execute("DELETE FROM post_reports")
+            self.conn.commit()
+
+    def reset_shop_marks(self) -> None:
+        """Bỏ dấu "máy chủ đã cho đăng" của mọi shop (đổi tài khoản phần mềm)."""
+        with self._lock:
+            self.conn.execute("UPDATE profiles SET shop_ok=''")
+            self.conn.commit()
+
     def set_profile_shop(self, profile_id: int, key: str, ok: bool) -> None:
         """Mã shop Shopee của profile; ok = máy chủ vừa cho đăng shop này."""
         with self._lock:

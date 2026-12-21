@@ -96,6 +96,7 @@ class AccountController(QObject):
         threading.Thread(target=work, daemon=True, name="account-api").start()
 
     def _accept(self, account: Account, offline: bool = False) -> None:
+        post_sync.use_account(self.db, account.id or account.username)
         self.account = account
         self.last_error = None
         self.offline = offline
@@ -230,7 +231,15 @@ class AccountController(QObject):
     def logout(self) -> None:
         client = ApiClient(self.client.base_url, self.client.token, key=self.client.key)
         self._forget()
-        self.run(client.logout, lambda _r, exc: exc and log.info("Đăng xuất trên máy chủ: %s", exc))
+
+        def work():
+            try:
+                post_sync.send_reports(client, self.db)     # gửi nốt kết quả lượt đăng trước khi bỏ phiên
+            except ApiError as exc:
+                log.info("Chưa gửi được kết quả lượt đăng: %s", exc)
+            client.logout()
+
+        self.run(work, lambda _r, exc: exc and log.info("Đăng xuất trên máy chủ: %s", exc))
 
 
 def _link_button(text: str, slot) -> QPushButton:

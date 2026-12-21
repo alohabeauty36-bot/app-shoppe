@@ -195,3 +195,37 @@ def test_poster_passes_shop_key_to_media_loader():
     payload = PostPayload(job_id=1, name="Trà", description="", images=[], shop_gate=lambda key: "")
     assert asyncio.run(poster._check_shop(FakeContext([{"name": "SPC_U", "value": "4242"}]), payload)) is True
     assert payload.shop_key == "4242"
+
+
+def test_shop_check_cached_for_an_hour(env, monkeypatch):
+    server, device = env
+    client, db, _ = device("vip", "may1")
+    pid = db.add_profile(Profile(name="Shop")).id
+    calls = []
+    server.RequestHandlerClass = type("Counting", (mock_api.Handler,), {
+        "shop": lambda self, acc, body: (calls.append(body["key"]), mock_api.Handler.shop(self, acc, body))})
+    for _ in range(3):
+        assert post_sync.check_shop(client, db, pid, "Shop", "111") == ""
+    assert calls == ["111"]
+    db.conn.execute("UPDATE profiles SET shop_ok='2020-01-01 00:00:00'")      # quá 1 giờ: hỏi lại
+    assert post_sync.check_shop(client, db, pid, "Shop", "111") == ""
+    assert calls == ["111", "111"]
+    assert post_sync.check_shop(client, db, pid, "Shop", "222") == ""          # profile đổi sang shop khác
+    assert calls == ["111", "111", "222"]
+
+
+def test_switch_account_drops_old_account_data(env):
+    _, device = env
+    client, db, limits = device("vip", "may1")
+    post_sync.use_account(db, "tk2")
+    lib.sync(db, lib.fetch_products(client), limits)
+    pid = db.add_profile(Profile(name="Shop")).id
+    assert post_sync.check_shop(client, db, pid, "Shop", "111") == ""
+    _job(db, db.list_products()[0], pid, JOB_SAVED)
+    db.set_setting(post_sync.SINCE_KEY, "42")
+    post_sync.use_account(db, "tk2")                    # cùng tài khoản: giữ nguyên
+    assert len(db.pending_post_reports()) == 1 and db.get_setting(post_sync.SINCE_KEY) == "42"
+    post_sync.use_account(db, "tk1")
+    assert db.pending_post_reports() == [] and db.get_setting(post_sync.SINCE_KEY) == "0"
+    assert db.profile_shop(pid) == ("111", "")
+    assert db.get_setting(post_sync.OWNER_KEY) == "tk1"

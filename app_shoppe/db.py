@@ -681,6 +681,13 @@ class Database:
             row = self.conn.execute("SELECT shop_key, shop_ok FROM profiles WHERE id=?", (profile_id,)).fetchone()
         return (row["shop_key"], row["shop_ok"]) if row else ("", "")
 
+    def any_allowed_shop(self) -> str:
+        """Mã một shop máy chủ đã cho đăng gần nhất, '' = chưa có (dùng khi xem thử ảnh kho)."""
+        with self._lock:
+            row = self.conn.execute("SELECT shop_key FROM profiles WHERE shop_key<>'' AND shop_ok<>'' "
+                                    "ORDER BY shop_ok DESC LIMIT 1").fetchone()
+        return row["shop_key"] if row else ""
+
     def merge_remote_posts(self, items: list[dict]) -> int:
         """Lượt đăng từ máy khác cùng tài khoản: đánh dấu sản phẩm kho đã có trên shop (theo mã shop). Trả về số dòng mới."""
         with self._lock:

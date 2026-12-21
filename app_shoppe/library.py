@@ -231,13 +231,16 @@ def cache_dir() -> Path:
     return path
 
 
-def fetch_media(client: ApiClient, remote_id: str, limits: Limits) -> MediaSet:
-    """Hỏi máy chủ link ảnh, video của sản phẩm. Mất mạng tới máy chủ thì dùng danh sách lần trước."""
+def fetch_media(client: ApiClient, remote_id: str, limits: Limits, shop: str = "") -> MediaSet:
+    """Hỏi máy chủ link ảnh, video của sản phẩm. Mất mạng tới máy chủ thì dùng danh sách lần trước.
+
+    shop: mã Shopee của shop sắp đăng (docs/API.md mục 5, 8); máy chủ chỉ trả link cho shop được đăng.
+    """
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", remote_id):
         raise MediaError(f"Mã sản phẩm trong kho không hợp lệ: {remote_id[:60]}")
     saved = cache_dir() / ("ds_" + hashlib.sha1(remote_id.encode()).hexdigest() + ".json")
     try:
-        data = client.request("GET", f"/products/{remote_id}/media")
+        data = client.request("GET", f"/products/{remote_id}/media", params={"shop": shop} if shop else None)
     except ApiError as exc:
         if not exc.temporary or not saved.is_file():
             raise MediaError(f"Không lấy được danh sách ảnh từ kho: {exc}") from exc
@@ -392,11 +395,11 @@ def _take(pool: list[MediaItem], need: int, cancelled, on_done) -> list[Path]:
 
 def prepare(client: ApiClient, product: Product, limits: Limits, frame: str = "",
             progress: Progress = lambda _: None, cancelled: Callable[[], bool] = lambda: False,
-            rng: random.Random | None = None, with_video: bool = True) -> CloudMedia:
+            rng: random.Random | None = None, with_video: bool = True, shop: str = "") -> CloudMedia:
     """Chọn ngẫu nhiên 1 ảnh đại diện + 8 ảnh + 1 video trong kho rồi tải về máy."""
     rng = rng or random.Random()
     progress("Đang lấy danh sách ảnh từ kho")
-    media = fetch_media(client, product.remote_id, limits)
+    media = fetch_media(client, product.remote_id, limits, shop)
     if not media.covers:
         raise MediaError("Sản phẩm trong kho chưa có ảnh đại diện")
     covers = rng.sample(media.covers, len(media.covers))

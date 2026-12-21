@@ -79,6 +79,8 @@ Giới hạn cần biết: app Python đóng gói .exe vẫn có thể bị ngư
 - **Sau mỗi lượt** (đã lưu, shop có sẵn, lỗi) app gửi kết quả cho người bán: tên sản phẩm, mã kho, mã shop, ghi chú lỗi. Không gửi mô tả, ảnh, proxy hay mật khẩu. Mất mạng thì giữ trong máy, gửi khi có mạng (giữ tối đa 29 ngày).
 - **Nhiều máy cùng tài khoản**: app lấy lượt đăng của máy khác, sản phẩm kho đã đăng lên cùng shop (cùng mã Shopee) được đánh dấu "Đã đăng" ở Theo shop, ghi chú "Đăng từ máy khác cùng tài khoản".
 - Gói Thường: máy chủ chia cho mỗi khách một bộ tên và 9 ảnh khác nhau trong kho, để các shop gói Thường không đăng trùng hệt nhau.
+- Khi tải ảnh kho, app gửi kèm mã shop sắp đăng; máy chủ chỉ đưa ảnh cho shop được đăng. **Xem thử ảnh** sản phẩm kho dùng mã một shop đã đăng trên máy này, nên máy mới cần đăng 1 lượt trước khi xem thử (khi người bán bật bắt buộc).
+- **Thông báo của người bán** hiện thành dải trên cùng cửa sổ (bảo trì, sản phẩm mới...). Bấm **Đã đọc** thì ẩn trên máy này.
 - **Tự gia hạn bằng chuyển khoản**: người bán bật ở trang quản trị thì hộp thoại **Tài khoản** hiện ngân hàng, số tài khoản, nội dung (ví dụ `GH15`) và bảng giá. Chuyển đúng số tiền và nội dung là được cộng tháng ngay, bấm **Kiểm tra lại** để thấy hạn mới. Tài khoản đã hết hạn thì trang đăng nhập ghi sẵn cách chuyển khoản.
 - Chế độ nội bộ (không có `API_URL`) không dùng phần này.
 
@@ -437,6 +439,7 @@ app_shoppe/
   gui/health_tab.py      trang Sức khỏe shop, kiểm tra hàng loạt trên Shopee
   gui/notifier.py        gửi tin Telegram theo sự kiện (đợt đăng xong, lỗi, sức khỏe, tóm tắt ngày)
   gui/login.py           trang đăng nhập, hộp thoại Tài khoản
+  gui/notice_bar.py      dải thông báo của người bán trên cùng cửa sổ
   gui/library_dialogs.py cửa sổ xem sản phẩm từ kho
 docs/API.md         tài liệu API cho máy chủ
 tools/mock_api.py   máy chủ giả lập để chạy thử

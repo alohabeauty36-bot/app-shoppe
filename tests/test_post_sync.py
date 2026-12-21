@@ -174,3 +174,24 @@ def test_poster_stops_when_shop_over_plan():
 
     payload.shop_gate = lambda key: ""
     assert asyncio.run(poster._check_shop(ctx, payload)) is True
+
+
+def test_media_sent_with_shop_key(env, tmp_path):
+    _, device = env
+    client, db, limits = device("thuong", "may1")
+    lib.sync(db, lib.fetch_products(client), limits)
+    tea = db.list_products()[0]
+    with pytest.raises(lib.MediaError, match="chưa được khai"):
+        lib.fetch_media(client, tea.remote_id, limits, shop="777")
+    pid = db.add_profile(Profile(name="Shop")).id
+    assert db.any_allowed_shop() == ""
+    assert post_sync.check_shop(client, db, pid, "Shop", "777") == ""
+    assert db.any_allowed_shop() == "777"
+    assert len(lib.fetch_media(client, tea.remote_id, limits, shop="777").images) == 8
+
+
+def test_poster_passes_shop_key_to_media_loader():
+    poster = ShopeePoster(report=lambda *a: None, step_report=lambda *a: None)
+    payload = PostPayload(job_id=1, name="Trà", description="", images=[], shop_gate=lambda key: "")
+    assert asyncio.run(poster._check_shop(FakeContext([{"name": "SPC_U", "value": "4242"}]), payload)) is True
+    assert payload.shop_key == "4242"

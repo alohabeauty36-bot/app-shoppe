@@ -141,7 +141,7 @@ def apply(db, config) -> bool:
             locked.update(parsed)
     form = config.get("form")
     state = {"values": values, "locked": sorted(locked), "form": form if isinstance(form, dict) else {},
-             "contact": str(config.get("contact") or "").strip()[:200]}
+             "contact": str(config.get("contact") or "").strip()[:200], "notices": _notices(config.get("notices"))}
     before = old.get("values") or {}
     db.locked_settings = frozenset()    # mở khóa để ghi giá trị mới
     for key, value in values.items():
@@ -154,6 +154,39 @@ def apply(db, config) -> bool:
     if state != old:
         log.info("Nhận cài đặt từ máy chủ: %d mục, %d mục bắt buộc", len(values), len(locked))
     return state != old
+
+
+# ====================================================================== thông báo của người bán
+READ_KEY = "notices_read"
+
+
+def _notices(sent) -> list[dict]:
+    """Phần "notices" của config: [{id, text, level}], bỏ dòng sai kiểu."""
+    out = []
+    for n in sent if isinstance(sent, list) else []:
+        if isinstance(n, dict) and isinstance(n.get("id"), int) and isinstance(n.get("text"), str) and n["text"].strip():
+            out.append({"id": n["id"], "text": n["text"].strip()[:500], "level": "warn" if n.get("level") == "warn" else "info"})
+    return out[:10]
+
+
+def _read_ids(db) -> set[int]:
+    try:
+        ids = json.loads(db.get_setting(READ_KEY) or "[]")
+    except ValueError:
+        return set()
+    return {i for i in ids if isinstance(i, int)} if isinstance(ids, list) else set()
+
+
+def notices(db) -> list[dict]:
+    """Thông báo còn hiện: người bán đang gửi và khách chưa bấm Đã đọc."""
+    read = _read_ids(db)
+    return [n for n in _load(db).get("notices") or [] if n["id"] not in read]
+
+
+def mark_read(db, notice_id: int) -> None:
+    """Khách bấm Đã đọc. Chỉ giữ id của thông báo người bán còn gửi để danh sách không dài mãi."""
+    live = {n["id"] for n in _load(db).get("notices") or []}
+    db.set_setting(READ_KEY, json.dumps(sorted((_read_ids(db) & live) | {notice_id})))
 
 
 # ====================================================================== câu liên hệ

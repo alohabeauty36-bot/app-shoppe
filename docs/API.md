@@ -52,6 +52,7 @@ App hiện nguyên văn `message` cho khách. Để trống `message` thì app d
 | 403 | `IP_BLOCKED` | Địa chỉ IP đang bị chặn | Coi như mất mạng, cho dùng tạm |
 | 404 | `NOT_FOUND` | Không có sản phẩm này | Báo lỗi lượt đăng |
 | 409 | `SHOP_LIMIT` | Shop này vượt số shop của gói. Thêm `"max_shops"` | Báo lỗi lượt đăng, không đăng xuất |
+| 409 | `SHOP_UNKNOWN`, `SHOP_REQUIRED` | Lấy ảnh kho với mã shop chưa khai, hoặc thiếu mã shop khi người bán bắt buộc (mục 5) | Báo lỗi lượt đăng |
 | 413 | `TOO_LARGE` | Gói tin quá 64 KB | Báo lỗi |
 | 426 | `APP_OUTDATED` | Bắt buộc lên bản mới. Thêm `"url"` là link tải https | Về trang đăng nhập, hiện nút Tải bản mới |
 | 429 | `RATE_LIMITED` | Thử quá nhiều lần | Báo chờ rồi thử lại |
@@ -179,7 +180,8 @@ Cả `/auth/login` và `/me` trả kèm `config`, từ app 0.19.0. App hỏi `/m
       "post_pace_gap": {"value": [3, 8], "locked": false}
     },
     "form": {"next_buttons": ["Tiếp theo", "Tiếp tục"]},
-    "contact": "Zalo 09xx"
+    "contact": "Zalo 09xx",
+    "notices": [{"id": 3, "text": "Tối nay 22h máy chủ bảo trì 1 tiếng.", "level": "warn"}]
   }
 }
 ```
@@ -191,6 +193,7 @@ Cả `/auth/login` và `/me` trả kèm `config`, từ app 0.19.0. App hỏi `/m
 | `settings.*.locked` | `true`: app luôn dùng giá trị này và khóa ô tương ứng. `false`: app ghi vào máy khách mỗi khi giá trị đổi, khách vẫn chỉnh lại được |
 | `form` | Phần đè lên `data/shopee_form.json` của app, dùng khi Shopee đổi giao diện. Địa chỉ trang phải thuộc `shopee.vn` |
 | `contact` | Hiện ở trang đăng nhập và hộp thoại Tài khoản. Trống thì app ghi "người bán phần mềm" |
+| `notices` | Từ app 0.21.0. Thông báo người bán viết ở trang quản trị, đã lọc theo gói và ngày ẩn. App hiện thành dải trên cùng cửa sổ; `level` là `info` hoặc `warn`. Khách bấm **Đã đọc** thì app nhớ `id` và không hiện lại. Người bán sửa chữ thì máy chủ cấp `id` mới |
 
 Các mục trong `settings`:
 
@@ -296,6 +299,8 @@ Tham số: `page` bắt đầu từ 1, `per_page` app gửi 100.
 - Sản phẩm không còn trong danh sách thì app giữ lại lịch sử nhưng không cho đăng nữa.
 
 ## 5. Ảnh và video: `GET /products/{id}/media`
+
+Từ app 0.21.0, lượt đăng gọi kèm `?shop=<mã shop>` (mã đã khai ở mục 8); xem thử ảnh thì gửi mã một shop đã khai trên máy. Máy chủ chỉ trả link khi shop đó đã khai và còn trong số shop của gói, sai thì trả `409 SHOP_UNKNOWN` hoặc `SHOP_LIMIT`. Người bán bật **Chỉ đưa ảnh kho cho shop được đăng** (Quản lý API, tab Chống tấn công) thì gọi thiếu `shop` bị trả `409 SHOP_REQUIRED`; tắt thì app cũ không gửi `shop` vẫn lấy được.
 
 ```json
 {

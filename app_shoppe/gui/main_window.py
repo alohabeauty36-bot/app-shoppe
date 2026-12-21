@@ -246,6 +246,12 @@ class MainWindow(QMainWindow):
             self.account.config_changed.connect(self._on_remote_config)
             self.account.locked.connect(self._on_account_locked)
             self._show_account()
+        if self.account is not None:
+            # Thông báo người bán viết ở trang quản trị: dải trên cùng, nằm cạnh thanh bên
+            from .notice_bar import NoticeBar
+
+            self.notice_bar = NoticeBar(self.db)
+            self.tabs.add_top_widget(self.notice_bar)
         self.setCentralWidget(self.tabs)
         self.statusBar().setSizeGripEnabled(False)
 
@@ -289,7 +295,8 @@ class MainWindow(QMainWindow):
         if self.account is None or not self.account.logged_in:
             return None
         client, limits = self.account.client, self.limits
-        return lambda progress, cancelled: library.prepare(client, product, limits, frame, progress, cancelled)
+        return lambda progress, cancelled, shop="": library.prepare(client, product, limits, frame, progress, cancelled,
+                                                                   shop=shop)
 
     def _show_account(self) -> None:
         from .login import account_summary
@@ -306,6 +313,8 @@ class MainWindow(QMainWindow):
     def _on_remote_config(self) -> None:
         self._apply_workers()
         self.status("Đã nhận cài đặt mới từ người bán phần mềm")
+        if getattr(self, "notice_bar", None) is not None:
+            self.notice_bar.reload()
 
     def open_account(self) -> None:
         from .login import AccountDialog

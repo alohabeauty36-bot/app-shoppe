@@ -313,12 +313,21 @@ class SideNav(QWidget):
         side.addWidget(self.version_label)
 
         self.stack = QStackedWidget()
+        right = QWidget()
+        self._right = QVBoxLayout(right)
+        self._right.setContentsMargins(0, 0, 0, 0)
+        self._right.setSpacing(0)
+        self._right.addWidget(self.stack, 1)
         root.addWidget(self.sidebar)
-        root.addWidget(self.stack, 1)
+        root.addWidget(right, 1)
 
         self._pages: list[QWidget] = []      # widget trang gốc (code cũ dùng)
         self._buttons: list[NavButton] = []
         self._titles: list[QLabel] = []
+
+    def add_top_widget(self, widget: QWidget) -> None:
+        """Dải nằm trên mọi trang, cạnh thanh bên (vd thông báo của người bán)."""
+        self._right.insertWidget(0, widget)
 
     # ---------------------------------------------------------------- trang
     def addTab(self, page: QWidget, title: str, icon_name: str = "box", subtitle: str = "",  # noqa: N802

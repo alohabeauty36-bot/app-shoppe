@@ -135,7 +135,9 @@ def default_state() -> dict:
         # "post_pace_per_day": {"value": 5, "locked": True}
         "reported": [],     # lỗi gọi API app báo lại
         "posts": [],        # lượt đăng app báo lại (docs/API.md mục 9), mỗi dòng có thêm "username", "device"
-        "config": {"version": "thu", "settings": {}, "form": {}, "contact": ""},
+        "config": {"version": "thu", "settings": {}, "form": {}, "contact": "",
+                   # Thông báo của người bán (docs/API.md mục 2). Thử: [{"id": 1, "text": "Bảo trì tối nay", "level": "warn"}]
+                   "notices": []},
         # Tự gia hạn bằng chuyển khoản (docs/API.md mục 2, renew). Thử: đặt {"bank": "Vietcombank", ...}
         "renew": None,
         "app": {"version": "0.0.1", "url": "", "sha256": "", "notes": [], "published_at": _in_days(0)},
@@ -320,6 +322,10 @@ class Handler(BaseHTTPRequestHandler):
             p = next((p for p in self.state["products"] if p["id"] == m[1]), None)
             if p is None:
                 self.fail(404, "NOT_FOUND")
+                return
+            shop = parse_qs(url.query).get("shop", [""])[0]
+            if shop and shop not in self.state["accounts"][acc["username"]]["shops"]:
+                self.fail(409, "SHOP_UNKNOWN", "Shop này chưa được khai với máy chủ.")
                 return
             n = self.counts(p, limits)
             host = f"http://127.0.0.1:{self.server.server_port}/files"

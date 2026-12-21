@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import functools
 import json
 import logging
 import re
@@ -279,6 +280,7 @@ class PostPayload:
     video_note: str = ""        # kho có video nhưng không dùng được
     # Có tài khoản phần mềm: hàm khai shop với máy chủ (mã shop Shopee) -> lý do không được đăng, '' = được
     shop_gate: Callable | None = None
+    shop_key: str = ""          # mã Shopee đọc từ cookie lúc khai shop, gửi kèm khi lấy ảnh kho
 
 
 @dataclass
@@ -1640,6 +1642,7 @@ class ShopeePoster:
             key = post_sync.shop_key_from_cookies(await context.cookies(post_sync.SHOP_COOKIE_URLS))
         except Exception:  # noqa: BLE001
             key = ""
+        p.shop_key = key
         reason = await asyncio.get_running_loop().run_in_executor(None, p.shop_gate, key)
         if not reason:
             return True
@@ -1704,8 +1707,9 @@ class ShopeePoster:
             self.report(job, JOB_FILLING, "Tải ảnh, video từ kho")
             self.step(job, "prepare", STEP_RUNNING, "Đang tải ảnh từ kho")
             try:
+                load = functools.partial(p.media_loader, shop=p.shop_key) if p.shop_key else p.media_loader
                 media = await loop.run_in_executor(
-                    None, p.media_loader, lambda text: self.step(job, "prepare", STEP_RUNNING, text),
+                    None, load, lambda text: self.step(job, "prepare", STEP_RUNNING, text),
                     lambda: job in self._cancelled)
             except library.Cancelled:
                 self.report(job, JOB_CANCELLED, "Đã hủy")

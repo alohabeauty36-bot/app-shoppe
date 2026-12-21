@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, __version__, csv_io, library, paths, remote_config, updater
+from .. import APP_NAME, __version__, csv_io, library, paths, post_sync, remote_config, updater
 from ..account import FULL_PLANS, UNLIMITED, Limits
 from ..backup import backup
 from ..browser import CHANNEL_LABELS, BrowserError, BrowserManager
@@ -242,6 +242,7 @@ class MainWindow(QMainWindow):
         if self.account is not None:
             self.account_card = self.tabs.add_account_card(self.open_account)
             self.account.changed.connect(self._on_account_changed)
+            self.account.posts_merged.connect(self.schedule_refresh)
             self.account.config_changed.connect(self._on_remote_config)
             self.account.locked.connect(self._on_account_locked)
             self._show_account()
@@ -275,6 +276,13 @@ class MainWindow(QMainWindow):
                 f"Gói {self.account.account.plan_name} quản lý tối đa {cap} shop, bạn đang có "
                 f"{len(self.profiles)}.\n{remote_config.renew_text(self.db)}")
         return room
+
+    def shop_gate(self, pid: int):
+        """Hàm khai shop với máy chủ trước khi đăng (chạy ở luồng nền). None = chế độ nội bộ."""
+        if self.account is None or not self.account.logged_in:
+            return None
+        client, name = self.account.client, self.profiles[pid].name if pid in self.profiles else ""
+        return lambda key: post_sync.check_shop(client, self.db, pid, name, key)
 
     def media_loader(self, product, frame: str):
         """Hàm tải ảnh, video của một sản phẩm kho (chạy ở luồng nền khi đăng)."""

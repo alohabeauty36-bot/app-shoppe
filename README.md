@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.20.1.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.21.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -49,7 +49,7 @@ Chức năng này **mặc định tắt**: dòng `API_URL` trong `app_shoppe/con
 - **Ô tài khoản** ở thanh bên: tên, gói, số ngày còn lại. Bấm vào để xem giới hạn, kiểm tra lại, đăng xuất.
 - App hỏi lại máy chủ mỗi 30 phút. Tài khoản bị khóa hoặc hết hạn thì app đưa về trang đăng nhập; lượt đang đăng dở vẫn chạy xong, lượt chờ đến giờ được giữ lại.
 - Mất mạng hoặc máy chủ lỗi: dùng tạm được 24 giờ kể từ lần kiểm tra gần nhất.
-- **Vượt số shop** (vd hạ từ VIP xuống Thường): các shop thêm trước được dùng, shop còn lại ghi "Ngoài gói", không bị xóa.
+- **Vượt số shop** (vd hạ từ VIP xuống Thường): các shop thêm trước được dùng, shop còn lại ghi "Ngoài gói", không bị xóa. Từ 0.21.0 máy chủ cũng giữ số shop, xem mục dưới.
 - **Đồng bộ kho** (trang Sản phẩm, cạnh ô tìm kiếm): lấy sản phẩm bạn chia sẻ cho tài khoản. Cột ảnh ghi "Kho". Ảnh, video chỉ tải từ Google Drive khi đăng, giữ tạm trong `data/media_cache` (tối đa khoảng 3 GB, tự dọn).
 - Khách sửa được giá, kho hàng, SKU, ngành hàng của sản phẩm kho; đồng bộ không ghi đè.
 
@@ -71,6 +71,16 @@ Trang quản trị (repo `api_products`, mục **Cài đặt app**) đổi đư�
 3. Chuyển repo sang riêng tư. Sau đó nút Cập nhật của bản chạy bằng RUN.bat không dùng được nữa, cập nhật bằng `git pull`.
 
 Giới hạn cần biết: app Python đóng gói .exe vẫn có thể bị người rành kỹ thuật sửa. Thứ chặn được thật là máy chủ, nên máy chủ chỉ gửi đúng số ảnh, video, nội dung của từng gói.
+
+### Số shop do máy chủ giữ, báo lượt đăng (từ 0.21.0)
+
+- **Trước mỗi lượt đăng**, app đọc mã người dùng Shopee của profile (cookie `SPC_U`, có sau khi đăng nhập Shopee) và khai với máy chủ. Máy chủ tính số shop chung mọi máy của tài khoản. Shop vượt gói thì lượt báo lỗi ở bước đầu, kèm tên các shop đang dùng; khách nhờ người bán xóa shop cũ ở trang quản trị rồi bấm **Đăng lại**.
+- Mất mạng: shop đã được máy chủ cho đăng trước đây thì đăng tiếp, shop đăng lần đầu phải chờ có mạng. Máy chủ chưa có chức năng này hoặc người bán tắt nó thì app không chặn.
+- **Sau mỗi lượt** (đã lưu, shop có sẵn, lỗi) app gửi kết quả cho người bán: tên sản phẩm, mã kho, mã shop, ghi chú lỗi. Không gửi mô tả, ảnh, proxy hay mật khẩu. Mất mạng thì giữ trong máy, gửi khi có mạng (giữ tối đa 29 ngày).
+- **Nhiều máy cùng tài khoản**: app lấy lượt đăng của máy khác, sản phẩm kho đã đăng lên cùng shop (cùng mã Shopee) được đánh dấu "Đã đăng" ở Theo shop, ghi chú "Đăng từ máy khác cùng tài khoản".
+- Gói Thường: máy chủ chia cho mỗi khách một bộ tên và 9 ảnh khác nhau trong kho, để các shop gói Thường không đăng trùng hệt nhau.
+- **Tự gia hạn bằng chuyển khoản**: người bán bật ở trang quản trị thì hộp thoại **Tài khoản** hiện ngân hàng, số tài khoản, nội dung (ví dụ `GH15`) và bảng giá. Chuyển đúng số tiền và nội dung là được cộng tháng ngay, bấm **Kiểm tra lại** để thấy hạn mới. Tài khoản đã hết hạn thì trang đăng nhập ghi sẵn cách chuyển khoản.
+- Chế độ nội bộ (không có `API_URL`) không dùng phần này.
 
 ### Bảo vệ kết nối tới máy chủ (từ 0.20.0)
 
@@ -402,6 +412,7 @@ app_shoppe/
   config.py         địa chỉ máy chủ tài khoản (trống = chế độ nội bộ)
   remote_config.py  cài đặt người bán đặt từ trang quản trị: kiểm tra, áp vào máy, khóa mục bắt buộc
   account.py        tài khoản: gọi API, gói Thường / VIP, nhớ phiên, dùng tạm khi mất mạng
+  post_sync.py      khai shop với máy chủ trước khi đăng, gửi kết quả lượt đăng, nhận lượt đăng của máy khác
   device_key.py     khóa riêng của máy, ký từng lượt gọi máy chủ
   library.py        Kho sản phẩm: đồng bộ, tải ảnh / video từ Google Drive, bộ nhớ tạm
   learn.py          học cách điền form từ file ghi thao tác của extension

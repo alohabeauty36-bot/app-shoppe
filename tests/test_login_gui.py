@@ -255,9 +255,20 @@ def test_account_dialog(window):
     win = window("thuong", shops=2)
     dlg = AccountDialog(win, win.account, 2)
     assert dlg.values["Số shop"].text() == "2 / 3" and "9 ảnh" in dlg.values["Kho ảnh, video"].text()
+    assert dlg.pay.isHidden()                   # người bán chưa bật tự gia hạn
     dlg._refresh()
     wait(dlg.btn_refresh.isEnabled)
     assert "Đã cập nhật" in dlg.status.text()
+
+
+def test_account_dialog_shows_bank_transfer(window, env):
+    server, _ = env
+    server.state["renew"] = {"bank": "Vietcombank", "account_no": "0123456789", "account_name": "NGUYEN VAN CHU",
+                             "prices": [{"months": 1, "amount": 150000, "qr": "000201"}]}
+    win = window("thuong")
+    dlg = AccountDialog(win, win.account, 0)
+    assert not dlg.pay.isHidden()
+    assert "Nội dung chuyển khoản: GHtk1" in dlg.pay.text() and "1 tháng 150.000đ" in dlg.pay.text()
 
 
 def test_update_from_login_page(env, monkeypatch):

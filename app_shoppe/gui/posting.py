@@ -20,6 +20,7 @@ from .. import pacing, remote_config, variants
 from ..account import UNLIMITED
 from ..db import (
     JOB_ACTIVE,
+    REPORT_STATUS,
     JOB_CANCELLED,
     JOB_ERROR,
     JOB_OPENING,
@@ -224,6 +225,8 @@ class PostingController(QObject):
             loader = self._media_loader(product, profile.frame_path) if product.remote_id else None
             payload = build_payload(job_id, product, price, stock, profile.frame_path, profile_id=pid,
                                     variation=variation, media_loader=loader)
+            make_gate = getattr(self.main, "shop_gate", None)
+            payload.shop_gate = make_gate(pid) if make_gate else None
         except ImageError as exc:
             self.job_changed.emit(job_id)
             self._set_step(job_id, "prepare", STEP_ERROR, str(exc),
@@ -439,6 +442,10 @@ class PostingController(QObject):
         else:
             self.active.pop(job_id, None)
         self.job_changed.emit(job_id)
+        if status in REPORT_STATUS:
+            account = getattr(self.main, "account", None)
+            if account is not None:
+                account.sync_posts_soon()      # báo kết quả lượt cho máy chủ
 
     def _on_report(self, job_id: int, status: str, message: str) -> None:
         if job_id not in self.active and status in JOB_ACTIVE:

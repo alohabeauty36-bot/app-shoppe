@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 from . import images as imgs
 from . import library
 from . import paths
+from . import post_sync
 from . import shop_check
 from .products import category_matches, normalize_category, split_category
 from .db import (
@@ -276,6 +277,8 @@ class PostPayload:
     # Sản phẩm từ Kho: hàm tải ảnh + video lúc tới bước chuẩn bị, (progress, cancelled) -> library.CloudMedia
     media_loader: Callable | None = None
     video_note: str = ""        # kho có video nhưng không dùng được
+    # Có tài khoản phần mềm: hàm khai shop với máy chủ (mã shop Shopee) -> lý do không được đăng, '' = được
+    shop_gate: Callable | None = None
 
 
 @dataclass
@@ -546,6 +549,8 @@ HINT_EXISTS_UNKNOWN = ("App không chắc shop đã có sản phẩm này chưa 
                       "Nếu lần nào cũng báo thế này: gửi file kiem_tra_shop_... trong data/diagnostics (và ảnh chụp) "
                       "cho người hỗ trợ để chỉnh lại; tạm thời có thể bỏ tích \"Kiểm tra trùng tên trên shop\" "
                       "trong cửa sổ Đăng sản phẩm.")
+HINT_SHOP_LIMIT = ("Shop vượt số shop của gói thì không đăng được. Dùng shop đã đăng trước đây, hoặc liên hệ người bán "
+                   "phần mềm để đổi shop / nâng gói, rồi bấm \"Đăng lại\".")
 HINT_EXISTS_FOUND = ("Shop đã có sản phẩm cùng tên nên app không đăng. Nếu đó là sản phẩm khác (chỉ trùng tên), "
                      "hãy đổi tên trong phần Sửa sản phẩm rồi đăng lại.")
 HINT_VIDEO = ("Chưa tải được video. Xem ô Video sản phẩm trong tab: Shopee chỉ nhận 1 video MP4, tối đa 30MB, "
@@ -1628,9 +1633,27 @@ class ShopeePoster:
             self.report(job, JOB_ERROR, "Không kiểm tra được shop đã có sản phẩm này chưa - chưa đăng")
         return False
 
+    async def _check_shop(self, context, p: PostPayload) -> bool:
+        """Khai shop với máy chủ trước khi đăng (số shop của gói do máy chủ giữ). Trả về True nếu được đăng."""
+        job = p.job_id
+        try:
+            key = post_sync.shop_key_from_cookies(await context.cookies(post_sync.SHOP_COOKIE_URLS))
+        except Exception:  # noqa: BLE001
+            key = ""
+        reason = await asyncio.get_running_loop().run_in_executor(None, p.shop_gate, key)
+        if not reason:
+            return True
+        self.step(job, "exists", STEP_ERROR, reason, HINT_SHOP_LIMIT)
+        for key_, _title in DEFAULT_STEPS_AFTER_CHECK:
+            self.step(job, key_, STEP_SKIP, "Không đăng")
+        self.report(job, JOB_ERROR, reason[:300])
+        return False
+
     async def _run(self, context, p: PostPayload, cfg: dict, opts: PostOptions) -> None:
         job = p.job_id
         loop = asyncio.get_running_loop()
+        if p.shop_gate is not None and not await self._check_shop(context, p):
+            return
         if not await self._check_existing(context, p, cfg, opts):
             return
         if job in self._cancelled:

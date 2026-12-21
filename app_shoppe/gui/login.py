@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 
@@ -22,10 +23,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, __version__, config, remote_config, updater
+from .. import APP_NAME, __version__, config, post_sync, remote_config, updater
 from ..account import (
     UNLIMITED, USERNAME_KEY, Account, ApiClient, ApiError, Limits, FULL_PLANS, StoredSession, clear_session, device_id,
-    load_session, save_session, short_device_id, utcnow,
+    load_session, parse_renew, renew_lines, save_session, short_device_id, utcnow,
 )
 from ..device_key import DeviceKey
 from . import theme
@@ -33,6 +34,8 @@ from . import theme
 log = logging.getLogger(__name__)
 REFRESH_MS = 30 * 60 * 1000     # kiểm tra lại tài khoản mỗi 30 phút khi app đang mở
 EXPIRY_WARN_DAYS = 7
+RENEW_KEY = "account_renew"
+SYNC_DELAY_MS = 20 * 1000       # lượt đăng xong: chờ 20 giây gom các lượt khác rồi mới gửi
 
 
 class AccountController(QObject):
@@ -41,6 +44,7 @@ class AccountController(QObject):
     changed = Signal()          # thông tin tài khoản / gói vừa đổi
     config_changed = Signal()   # người bán vừa đổi cài đặt app từ trang quản trị
     locked = Signal(str)        # mất quyền dùng (hết hạn, bị khóa, đăng nhập máy khác...)
+    posts_merged = Signal()     # vừa nhận lượt đăng của máy khác cùng tài khoản
     _finished = Signal(object, object, object)
 
     def __init__(self, db, client: ApiClient | None = None, parent=None):
@@ -59,6 +63,11 @@ class AccountController(QObject):
         self.timer = QTimer(self)
         self.timer.setInterval(REFRESH_MS)
         self.timer.timeout.connect(self.refresh)
+        db.report_posts = True          # giữ kết quả lượt đăng để báo người bán (post_sync.py)
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setSingleShot(True)
+        self._sync_timer.setInterval(SYNC_DELAY_MS)
+        self._sync_timer.timeout.connect(self.sync_posts)
 
     # ---------------------------------------------------------------- chung
     @property
@@ -93,6 +102,7 @@ class AccountController(QObject):
         new_config = False
         if not offline:
             new_config = remote_config.apply(self.db, self.client.config)
+            self.db.set_setting(RENEW_KEY, json.dumps(self.client.renew, ensure_ascii=False) if self.client.renew else "")
             self.verified_at = utcnow()
             if self.remember:
                 save_session(self.db, StoredSession(self.client.token, account, self.verified_at))
@@ -102,6 +112,32 @@ class AccountController(QObject):
             self.config_changed.emit()
         if not offline and self.client.has_failures():
             self.run(self.client.report_failures, lambda _r, _exc: None)
+        if not offline:
+            self.sync_posts()
+
+    def renew_info(self) -> dict | None:
+        """Cách tự gia hạn bằng chuyển khoản, lần cuối máy chủ gửi (còn dùng được khi mất mạng)."""
+        try:
+            return parse_renew(json.loads(self.db.get_setting(RENEW_KEY) or "null"))
+        except ValueError:
+            return None
+
+    # ---------------------------------------------------------------- lượt đăng
+    def sync_posts(self) -> None:
+        """Gửi kết quả lượt đăng còn giữ, đọc lượt đăng của máy khác cùng tài khoản (luồng nền)."""
+        if self.account is None or self.offline:
+            return
+        self.run(lambda: post_sync.sync(self.client, self.db), self._synced)
+
+    def sync_posts_soon(self) -> None:
+        """Lượt vừa xong: gom các lượt xong gần nhau rồi gửi một lần."""
+        self._sync_timer.start()
+
+    def _synced(self, added, error) -> None:
+        if error is not None:
+            log.warning("Không đồng bộ được lượt đăng: %s", error)
+        elif added:
+            self.posts_merged.emit()
 
     def _forget(self) -> None:
         self._generation += 1
@@ -491,6 +527,12 @@ class AccountDialog(QDialog):
         self.status = QLabel(remote_config.renew_text(ctl.db))
         self.status.setObjectName("PageSubtitle")
         self.status.setWordWrap(True)
+        # Người bán bật tự gia hạn: chuyển đúng số tiền, đúng nội dung là được cộng tháng, không phải chờ
+        self.pay = QLabel()
+        self.pay.setObjectName("Card")
+        self.pay.setWordWrap(True)
+        self.pay.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.pay.setContentsMargins(16, 12, 16, 12)
         self.btn_refresh = QPushButton(theme.icon("refresh"), " Kiểm tra lại")
         self.btn_refresh.clicked.connect(self._refresh)
         btn_logout = QPushButton("Đăng xuất")
@@ -509,6 +551,7 @@ class AccountDialog(QDialog):
         lay.setSpacing(12)
         lay.addLayout(head)
         lay.addWidget(card)
+        lay.addWidget(self.pay)
         lay.addWidget(self.status)
         lay.addLayout(row)
         self._fill()
@@ -532,6 +575,12 @@ class AccountDialog(QDialog):
                           ("Kho ảnh, video", media), ("Nhiều tên, mô tả", "Có" if lim.multi_content else "Cần gói VIP"),
                           ("Mã máy", short_device_id(self.ctl.device))):
             self.values[key].setText(text)
+        lines = renew_lines(self.ctl.renew_info())
+        self.pay.setVisible(bool(lines) and a.plan not in ("admin",))
+        if lines:
+            self.pay.setText("Tự gia hạn bằng chuyển khoản\n" + "\n".join(lines)
+                             + "\nChuyển đúng số tiền và ghi đúng nội dung thì tài khoản được cộng tháng ngay, "
+                               "bấm Kiểm tra lại để thấy hạn mới.")
 
     def _refresh(self) -> None:
         self.btn_refresh.setEnabled(False)

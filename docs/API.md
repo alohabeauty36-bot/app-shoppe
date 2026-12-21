@@ -15,6 +15,8 @@ Muốn xem API trả gì trong thực tế: chạy `python tools/mock_api.py`. �
 | 5 | `GET /products/{id}/media` | Mỗi lượt đăng, và khi xem thử ảnh | Có |
 | 6 | `GET /app/latest` | Kiểm tra bản mới của file .exe | Khi bắt đầu giao bản .exe |
 | 7 | `POST /app/errors` | App báo lại lượt gọi không tới được máy chủ | Không |
+| 8 | `POST /shops` | Trước mỗi lượt đăng: khai shop Shopee sắp đăng | Không, nhưng có thì máy chủ mới giữ được số shop của gói |
+| 9 | `POST /posts`, `GET /posts` | Báo kết quả lượt đăng, đọc lượt đăng của máy khác cùng tài khoản | Không |
 
 Làm theo thứ tự 1, 2, 3 là đã có trang đăng nhập chạy thật. 4 và 5 là kho sản phẩm. 6 làm sau cùng.
 
@@ -49,6 +51,7 @@ App hiện nguyên văn `message` cho khách. Để trống `message` thì app d
 | 403 | `DEVICE_LIMIT` | Vượt số máy cho phép | Về trang đăng nhập |
 | 403 | `IP_BLOCKED` | Địa chỉ IP đang bị chặn | Coi như mất mạng, cho dùng tạm |
 | 404 | `NOT_FOUND` | Không có sản phẩm này | Báo lỗi lượt đăng |
+| 409 | `SHOP_LIMIT` | Shop này vượt số shop của gói. Thêm `"max_shops"` | Báo lỗi lượt đăng, không đăng xuất |
 | 413 | `TOO_LARGE` | Gói tin quá 64 KB | Báo lỗi |
 | 426 | `APP_OUTDATED` | Bắt buộc lên bản mới. Thêm `"url"` là link tải https | Về trang đăng nhập, hiện nút Tải bản mới |
 | 429 | `RATE_LIMITED` | Thử quá nhiều lần | Báo chờ rồi thử lại |
@@ -210,6 +213,25 @@ Các mục trong `settings`:
 
 App bỏ qua từng mục lạ hoặc sai kiểu, các mục còn lại vẫn áp dụng. Thiếu hẳn `config` thì app giữ cài đặt nhận lần trước. Bot token, Chat ID và proxy của khách không điều khiển được từ máy chủ.
 
+### Tự gia hạn bằng chuyển khoản: `renew`
+
+Từ app 0.21.0. Bạn bật thanh toán ở trang quản trị thì `/auth/login` và `/me` trả thêm `renew` (gói của khách không có giá thì không có trường này):
+
+```json
+"renew": {
+  "code": "GH15",
+  "bank": "Vietcombank",
+  "account_no": "0123456789",
+  "account_name": "NGUYEN VAN CHU",
+  "prices": [
+    {"months": 1, "amount": 150000, "qr": "00020101021238570010A000000727..."},
+    {"months": 3, "amount": 400000, "qr": "..."}
+  ]
+}
+```
+
+App hiện số tài khoản, nội dung `code` và bảng giá trong hộp thoại Tài khoản và khi sắp hết hạn. `qr` là chuỗi VietQR (chuẩn NAPAS) đã có số tiền và nội dung, để vẽ mã QR. Khách chuyển đúng số tiền với nội dung có `code` thì máy chủ tự gia hạn khi SePay báo tiền về; sai số tiền hoặc thiếu mã thì chờ người bán xử lý tay. Tài khoản đã hết hạn thì `message` của lỗi `ACCOUNT_EXPIRED` cũng ghi sẵn cách chuyển khoản, vì khách đang ở trang đăng nhập.
+
 ## 3. Đăng xuất: `POST /auth/logout`
 
 Thu hồi token, trả `204` không có nội dung. Không cần xóa máy khỏi danh sách.
@@ -264,7 +286,7 @@ Tham số: `page` bắt đầu từ 1, `per_page` app gửi 100.
 ### Nhiều tên, mô tả theo từng đợt
 
 - **Gói VIP**: trả mọi bộ nội dung của **đợt đang dùng**. App chia lần lượt: shop 1 dùng bộ 1, shop 2 dùng bộ 2, hết bộ thì quay lại từ đầu. Tên và mô tả luôn đi theo cặp.
-- **Gói Thường**: chỉ trả 1 bộ.
+- **Gói Thường**: chỉ trả 1 bộ. Máy chủ chọn bộ theo tài khoản: cùng một khách luôn nhận cùng bộ, các khách khác nhau nhận bộ khác nhau, để các shop gói Thường không đăng trùng tên.
 - Sang đợt mới: bạn đổi `contents` và `batch`. Khách bấm Đồng bộ kho là có nội dung mới cho các lượt đăng sau. Shop đã có sản phẩm đó thì app vẫn bỏ qua, không đăng trùng.
 
 ### App xử lý khi đồng bộ
@@ -297,7 +319,7 @@ Tham số: `page` bắt đầu từ 1, `per_page` app gửi 100.
 
 Mỗi lượt đăng, app chọn ngẫu nhiên 1 ảnh đại diện, 8 ảnh và 1 video, tải về, cắt vuông, gắn khung của shop rồi đăng. File đã tải được giữ tạm trên máy để shop sau dùng lại.
 
-**Máy chủ phải tự cắt danh sách theo gói.** App có cắt lại lần nữa, nhưng chỉ máy chủ mới chặn được thật: link đã gửi xuống máy khách thì coi như khách có.
+**Máy chủ phải tự cắt danh sách theo gói.** Khi cắt, máy chủ chọn tập con theo tài khoản: một khách gọi lại bao nhiêu lần cũng ra đúng bộ cũ, còn các khách khác nhau nhận ảnh khác nhau. App có cắt lại lần nữa, nhưng chỉ máy chủ mới chặn được thật: link đã gửi xuống máy khách thì coi như khách có.
 
 ### Lấy link từ Google Drive
 
@@ -341,6 +363,62 @@ Có từ app 0.19.0. Khi mất mạng, hết thời gian chờ hoặc hosting tr
 | `code` | `OFFLINE`: không nối được. `HTTP_508`...: hosting trả lỗi không đúng định dạng ở đầu tài liệu. `BAD_RESPONSE`: trả lời không phải JSON |
 | `message` | Tên loại lỗi kỹ thuật. Không gửi mật khẩu, token hay nội dung của khách |
 
+## 8. Khai shop: `POST /shops`
+
+Có từ app 0.21.0. Số shop trong `limits.max_shops` trước đây chỉ do app tự đếm, nên sửa app hay xóa dữ liệu trên máy là lách được. Từ bản này, trước mỗi lượt đăng app khai shop sắp đăng; máy chủ giữ danh sách shop của tài khoản (chung mọi máy) và từ chối shop vượt gói.
+
+```json
+{"key": "123456789", "name": "Shop An - hộp 30 gói"}
+```
+
+| Trường | Ghi chú |
+|---|---|
+| `key` | Mã người dùng Shopee của shop, app đọc từ cookie `SPC_U` của profile sau khi đã đăng nhập Shopee. Chữ, số, `_`, `-`, tối đa 40 ký tự |
+| `name` | Tên profile trong app, để bạn nhận ra shop ở trang quản trị. Lưu dạng mã hóa |
+
+Trả `200`:
+
+```json
+{"shop": {"key": "123456789", "name": "Shop An - hộp 30 gói", "first_seen": "...", "last_seen": "..."}, "used": 2, "max_shops": 3}
+```
+
+- Shop đã khai rồi thì luôn được, chỉ cập nhật lần dùng gần nhất.
+- Shop mới mà tài khoản đã đủ `max_shops` shop thì trả `409 SHOP_LIMIT`, `message` kể tên các shop đang dùng.
+- Bạn hạ số shop của tài khoản: các shop khai trước được giữ, shop khai sau bị trả `SHOP_LIMIT` cho tới khi bạn xóa bớt ở trang quản trị (Tài khoản, tab **Shop**).
+- App không đọc được mã shop (profile chưa đăng nhập Shopee) thì không khai; bước kiểm tra đăng nhập sau đó sẽ báo lỗi.
+- Không nối được máy chủ (mất mạng, 5xx) thì app cho đăng tiếp trên shop đã khai được trước đó, chặn shop chưa khai lần nào.
+- Máy chủ trả `404` (chưa có API này) hoặc `503 API_DISABLED` (bạn tắt ở Quản lý API) thì app không chặn shop nào.
+
+## 9. Lượt đăng: `POST /posts`, `GET /posts`
+
+Có từ app 0.21.0. App báo lại kết quả từng lượt đăng để bạn biết sản phẩm nào được đăng nhiều, khách nào đang dùng, khách nào ngừng dùng. App giữ các lượt chưa gửi được trong máy và gửi lại khi có mạng.
+
+`POST /posts`, tối đa 50 lượt mỗi lần:
+
+```json
+{"posts": [{"ref": "1287", "shop": "123456789", "product_id": "tra-hoa-cuc", "name": "Trà hoa cúc Mộc Tâm hộp 30 gói", "status": "posted", "message": "", "ago": 120}]}
+```
+
+| Trường | Ghi chú |
+|---|---|
+| `ref` | Mã lượt trên máy khách. Gửi lại cùng mã thì máy chủ bỏ qua, không đếm hai lần |
+| `shop` | Mã shop như ở mục 8, trống nếu không đọc được |
+| `product_id` | Mã sản phẩm kho (mục 4). `null` là sản phẩm khách tự thêm từ Excel |
+| `name` | Tên đã đăng lên Shopee |
+| `status` | `posted`: đã lưu lên shop. `exists`: shop có sẵn sản phẩm cùng tên, không đăng. `failed`: lỗi |
+| `message` | Ghi chú ngắn khi lỗi. Không gửi mô tả, ảnh, mật khẩu |
+| `ago` | Cách đây bao nhiêu giây, tối đa 30 ngày |
+
+Trả `{"saved": 1}`, là số lượt mới được ghi.
+
+`GET /posts?since=0`: các lượt `posted` và `exists` của mọi máy trong tài khoản, cũ trước mới sau, tối đa 500 lượt mỗi lần:
+
+```json
+{"items": [{"id": 51, "shop": "123456789", "product_id": "tra-hoa-cuc", "name": "...", "status": "posted", "message": "", "at": "2026-12-22T10:00:00+07:00"}], "next": 51, "more": false}
+```
+
+App nhớ `next`, lần sau gửi `since=next`. `more` là `true` thì gọi tiếp ngay. App dùng danh sách này để đánh dấu sản phẩm đã có trên shop khi shop đó được đăng từ máy khác.
+
 ## Gợi ý bảng dữ liệu
 
 | Bảng | Cột chính |
@@ -352,6 +430,8 @@ Có từ app 0.19.0. Khi mất mạng, hết thời gian chờ hoặc hosting tr
 | `products` | id, các trường ở mục 4, active, batch_id, drive_folder_id |
 | `product_contents` | product_id, batch_id, thứ tự, name, description |
 | `product_media` | product_id, loại (cover, image, video), drive_file_id, name, size, thứ tự |
+| `shops` | account_id, shop_key, name, device_id, first_seen, last_seen |
+| `posts` | account_id, device_id, ref, shop_key, product_id, product_name, status, message, posted_at |
 | `product_access` | account_id, product_id. Chỉ cần nếu mỗi khách thấy kho khác nhau |
 | `app_settings` | scope (mọi khách, gói, tài khoản), name, mode, value |
 

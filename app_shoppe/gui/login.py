@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, __version__, config, remote_config
+from .. import APP_NAME, __version__, config, remote_config, updater
 from ..account import (
     UNLIMITED, USERNAME_KEY, Account, ApiClient, ApiError, Limits, FULL_PLANS, StoredSession, clear_session, device_id,
     load_session, save_session, short_device_id, utcnow,
@@ -53,6 +53,7 @@ class AccountController(QObject):
         self.remember = True
         self.verified_at = None
         self.offline = False            # đang dùng tạm khi không nối được máy chủ
+        self.last_error: ApiError | None = None     # lỗi làm mất quyền dùng, để trang đăng nhập biết cần cập nhật
         self._generation = 0            # bỏ kết quả về muộn của phiên đã đăng xuất
         self._finished.connect(lambda cb, result, exc: cb(result, exc))
         self.timer = QTimer(self)
@@ -87,6 +88,7 @@ class AccountController(QObject):
 
     def _accept(self, account: Account, offline: bool = False) -> None:
         self.account = account
+        self.last_error = None
         self.offline = offline
         new_config = False
         if not offline:
@@ -173,13 +175,14 @@ class AccountController(QObject):
                 else:
                     self.changed.emit()
             elif error.blocking:
-                self.lock(str(error))
+                self.lock(str(error), error=error)
             if callback:
                 callback(error)
 
         self.run(self.client.me, done)
 
-    def lock(self, message: str, forget: bool = True) -> None:
+    def lock(self, message: str, forget: bool = True, error: ApiError | None = None) -> None:
+        self.last_error = error
         if forget:
             self._forget()
         else:       # chỉ mất mạng quá lâu: giữ phiên đã nhớ để có mạng là vào lại được
@@ -206,11 +209,14 @@ def _link_button(text: str, slot) -> QPushButton:
 class LoginDialog(QDialog):
     """Trang đăng nhập: hiện trước cửa sổ chính, hoặc khi phiên đăng nhập bị mất."""
 
-    def __init__(self, ctl: AccountController, message: str = "", parent=None, auto_resume: bool = True):
+    def __init__(self, ctl: AccountController, message: str = "", parent=None, auto_resume: bool = True,
+                 host=None):
         super().__init__(parent)
         self.ctl = ctl
+        self.host = host                # cửa sổ chính nếu đang mở: cập nhật thì hỏi nó về lượt đăng, trình duyệt
         self._error_url = ""
         self._closed = False
+        self.update_info: updater.UpdateInfo | None = None
         self.setWindowTitle(f"Đăng nhập - {APP_NAME}")
         self.setWindowIcon(theme.app_icon())
         self.setFixedSize(820, 500)
@@ -219,7 +225,13 @@ class LoginDialog(QDialog):
         root.setSpacing(0)
         root.addWidget(self._build_side())
         root.addWidget(self._build_form(), 1)
-        self.show_error(message)
+        last = ctl.last_error if message else None
+        self.show_error(message, last.url if last else "", last.code if last else "")
+        if ctl.db.get_setting("auto_check_update") != "0":
+            from .update_dialog import check_async
+
+            QTimer.singleShot(0, lambda: check_async(self.set_update_info, lambda msg: log.info(
+                "Kiểm tra bản mới ở trang đăng nhập: %s", msg)))
         if auto_resume and not message and ctl.has_saved_session():
             self._set_busy(True, "Đang kiểm tra tài khoản...")
             QTimer.singleShot(0, lambda: self.ctl.resume(self._on_resumed))
@@ -263,8 +275,19 @@ class LoginDialog(QDialog):
         theme.set_kind(self.error, "kind", "error")
         self.error.setWordWrap(True)
         self.error.setTextFormat(Qt.TextFormat.PlainText)
-        self.btn_download = _link_button("Tải bản mới", self._open_download)
-        self.btn_download.hide()
+        # Máy chủ bắt lên bản mới: cập nhật ngay tại đây, không cần đăng nhập
+        self.forced = QWidget()
+        forced = QHBoxLayout(self.forced)
+        forced.setContentsMargins(0, 4, 0, 6)
+        self.btn_update_now = QPushButton(theme.icon("update", "#FFFFFF"), " Cập nhật phần mềm")
+        theme.mark_primary(self.btn_update_now)
+        self.btn_update_now.setAutoDefault(False)
+        self.btn_update_now.clicked.connect(self.open_update)
+        self.btn_download = _link_button("Tải bằng trình duyệt", self._open_download)
+        forced.addWidget(self.btn_update_now)
+        forced.addWidget(self.btn_download)
+        forced.addStretch(1)
+        self.forced.hide()
 
         self.username = QLineEdit(self.ctl.saved_username())
         self.username.setMaxLength(100)
@@ -299,7 +322,7 @@ class LoginDialog(QDialog):
         lay.addWidget(title)
         lay.addSpacing(10)
         lay.addWidget(self.error)
-        lay.addWidget(self.btn_download, 0, Qt.AlignmentFlag.AlignLeft)
+        lay.addWidget(self.forced)
         lay.addWidget(labels[0])
         lay.addWidget(self.username)
         lay.addSpacing(6)
@@ -324,6 +347,10 @@ class LoginDialog(QDialog):
         row.addWidget(_link_button("Chép", lambda: QApplication.clipboard().setText(
             short_device_id(self.ctl.device))))
         row.addStretch(1)
+        self.btn_update = _link_button("Cập nhật phần mềm", self.open_update)
+        self.btn_update.setIcon(theme.icon("update", theme.PRIMARY))
+        self.btn_update.setToolTip("Kiểm tra và cài bản mới. Không cần đăng nhập")
+        row.addWidget(self.btn_update)
         lay.addLayout(row)
         self._set_busy(False)
         return form
@@ -338,14 +365,54 @@ class LoginDialog(QDialog):
         self.bar.setVisible(busy)
         self.busy.setText(text)
 
-    def show_error(self, message: str, url: str = "") -> None:
+    def show_error(self, message: str, url: str = "", code: str = "") -> None:
         self.error.setText(message)
         self.error.setVisible(bool(message))
         self._error_url = url if config.is_safe_url(url) else ""
+        outdated = code == "APP_OUTDATED"
+        self.forced.setVisible(outdated or bool(self._error_url))
+        self.btn_update_now.setVisible(outdated)
         self.btn_download.setVisible(bool(self._error_url))
+        self.btn_login.setDefault(not outdated)
+        self.btn_update_now.setDefault(outdated)
 
     def _open_download(self) -> None:
         QDesktopServices.openUrl(QUrl(self._error_url))
+
+    # ---------------------------------------------------------------- cập nhật phần mềm
+    # UpdateDialog gọi db, set_update_info, prepare_for_update, force_quit như với cửa sổ chính
+    @property
+    def db(self):
+        return self.ctl.db
+
+    def open_update(self) -> None:
+        from .update_dialog import UpdateDialog
+
+        info = self.update_info if self.update_info and self.update_info.available else None
+        UpdateDialog(self, info).exec()
+
+    def set_update_info(self, info: updater.UpdateInfo) -> None:
+        if self._closed:
+            return
+        self.update_info = info
+        if self.host is not None:
+            self.host.set_update_info(info)
+        self.btn_update.setText(f"Có bản mới {info.latest_label}" if info.available else "Cập nhật phần mềm")
+        self.btn_update.setToolTip("Bấm để cập nhật. Không cần đăng nhập" if info.available
+                                   else "Bạn đang dùng bản mới nhất")
+
+    def prepare_for_update(self) -> bool:
+        if self.host is not None:
+            return self.host.prepare_for_update()
+        from .dialogs import ask_yes_no
+
+        ok, _ = ask_yes_no(self, "Cập nhật phần mềm", "App sẽ tải bản mới, cài đặt rồi tự mở lại.\n"
+                                                    "Dữ liệu, profile và đăng nhập Shopee được giữ nguyên.\n\nTiếp tục?")
+        return ok
+
+    def force_quit(self) -> None:
+        """Cài xong bản mới: đóng trang đăng nhập là app thoát, rồi bản mới tự mở lên."""
+        self.reject()
 
     # ---------------------------------------------------------------- thao tác
     def submit(self) -> None:

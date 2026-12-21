@@ -338,7 +338,7 @@ class MainWindow(QMainWindow):
         if not message:
             self.hide()
         try:
-            ok = LoginDialog(self.account, message, auto_resume=False).exec()
+            ok = LoginDialog(self.account, message, auto_resume=False, host=self).exec()
         finally:
             self._login_open = False
             app.setQuitOnLastWindowClosed(quit_on_close)

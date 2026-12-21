@@ -258,3 +258,58 @@ def test_account_dialog(window):
     dlg._refresh()
     wait(dlg.btn_refresh.isEnabled)
     assert "Đã cập nhật" in dlg.status.text()
+
+
+def test_update_from_login_page(env, monkeypatch):
+    """Không đăng nhập được vì bản cũ thì vẫn cập nhật được ngay ở trang đăng nhập."""
+    _, db = env
+    ctl = AccountController(db)
+    dlg = LoginDialog(ctl)
+    dlg.show()
+    assert dlg.btn_update.isVisible() and dlg.forced.isHidden()
+    dlg.show_error("Bản phần mềm này đã cũ.", "https://tai.vn/a.zip", "APP_OUTDATED")
+    assert dlg.btn_update_now.isVisible() and dlg.btn_download.isVisible() and dlg.btn_update_now.isDefault()
+    dlg.show_error("Sai tên đăng nhập hoặc mật khẩu.")
+    assert dlg.forced.isHidden() and dlg.btn_login.isDefault()
+
+    info = updater.UpdateInfo(mode="frozen", available=True, current_version="0.20.0", current_commit="",
+                              latest_version="0.21.0", latest_ref="0.21.0", latest_date="", download_url="https://x/a.zip")
+    dlg.set_update_info(info)
+    assert dlg.btn_update.text() == "Có bản mới 0.21.0"
+    opened = []
+
+    class FakeUpdate:
+        def __init__(self, host, given=None):
+            opened.append(given)
+            assert host.db is db
+            host.force_quit()       # cài xong: trang đăng nhập đóng để app thoát và mở bản mới
+
+        def exec(self):
+            return 1
+
+    monkeypatch.setattr("app_shoppe.gui.update_dialog.UpdateDialog", FakeUpdate)
+    dlg.btn_update.click()
+    assert opened == [info] and dlg.result() == QtWidgets.QDialog.DialogCode.Rejected
+
+
+def test_forced_update_while_running(window, env, monkeypatch):
+    """Máy chủ bắt lên bản mới lúc app đang mở: trang đăng nhập hiện lại phải có nút cập nhật."""
+    win = window("vip")
+    win.show()
+    shown = []
+
+    class FakeLogin(LoginDialog):
+        def exec(self):
+            shown.append((not self.btn_update_now.isHidden() and not self.forced.isHidden(), self.host is win))
+            return 0
+
+    monkeypatch.setattr("app_shoppe.gui.login.LoginDialog", FakeLogin)
+    monkeypatch.setattr(win, "force_quit", lambda: shown.append("thoát"))
+    def outdated():
+        raise acc.ApiError("APP_OUTDATED", "Bản 0.20.0 đã cũ.", url="https://tai.vn/a.zip")
+
+    monkeypatch.setattr(win.account.client, "me", outdated)
+    win.account.refresh()
+    wait(lambda: "thoát" in shown)
+    assert shown[0] == (True, True)
+    monkeypatch.undo()

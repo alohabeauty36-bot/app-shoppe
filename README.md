@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.20.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.20.1.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -45,6 +45,7 @@ Chức năng này **mặc định tắt**: dòng `API_URL` trong `app_shoppe/con
 | Chức năng còn lại | Đủ | Đủ |
 
 - **Trang đăng nhập** hiện trước cửa sổ chính. Tích "Nhớ đăng nhập" thì lần sau vào thẳng; phiên được mã hóa trên máy. Trang có **mã máy** để khách đọc cho bạn khi cần đổi máy.
+- **Cập nhật ngay ở trang đăng nhập** (từ 0.20.1): góc dưới có nút **Cập nhật phần mềm**, có bản mới thì đổi thành **Có bản mới ...**. Máy chủ bắt lên bản mới thì hiện thêm nút **Cập nhật phần mềm** ngay dưới câu báo. Không cần đăng nhập vẫn cập nhật được.
 - **Ô tài khoản** ở thanh bên: tên, gói, số ngày còn lại. Bấm vào để xem giới hạn, kiểm tra lại, đăng xuất.
 - App hỏi lại máy chủ mỗi 30 phút. Tài khoản bị khóa hoặc hết hạn thì app đưa về trang đăng nhập; lượt đang đăng dở vẫn chạy xong, lượt chờ đến giờ được giữ lại.
 - Mất mạng hoặc máy chủ lỗi: dùng tạm được 24 giờ kể từ lần kiểm tra gần nhất.

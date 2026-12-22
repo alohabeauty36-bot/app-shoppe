@@ -42,6 +42,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))     # dùng chung app_shoppe/device_key.py
 
 PASSWORD = "demo1234"
+VIP_IMAGES = 2                  # ảnh kho VIP thêm cho mỗi sản phẩm, cùng 1 video
+VIP_APP_VERSION = "0.23.0"      # app từ bản này mới tải được file VIP qua máy chủ
+
+
+def _version(text: str) -> tuple[int, ...]:
+    try:
+        return tuple(int(x) for x in text.split("."))
+    except ValueError:
+        return ()
 PLANS = {
     "standard": {"name": "Thường", "limits": {"max_shops": 3, "max_images": 9, "max_videos": 2,
                                               "multi_content": False}},
@@ -311,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
             page, per = int(qs.get("page", ["1"])[0]), int(qs.get("per_page", ["100"])[0])
             rows = self.state["products"]
             self.ok({"page": page, "total_pages": max(1, -(-len(rows) // per)),
-                     "items": [self.product(p, limits) for p in rows[(page - 1) * per:page * per]]})
+                     "items": [self.product(p, limits, acc) for p in rows[(page - 1) * per:page * per]]})
         elif path == "/v1/posts":
             since = int(parse_qs(url.query).get("since", ["0"])[0])
             rows = [p for p in self.state["posts"] if p["username"] == acc["username"] and p["id"] > since
@@ -329,11 +338,29 @@ class Handler(BaseHTTPRequestHandler):
                 return
             n = self.counts(p, limits)
             host = f"http://127.0.0.1:{self.server.server_port}/files"
-            self.ok({kind: [{"id": f"{p['id']}-{kind}-{i}", "name": f"{kind}-{i}.{ext}",
-                             "url": f"{host}/{p['id']}-{kind}-{i}.{ext}"} for i in range(1, n[kind] + 1)]
-                     for kind, ext in (("covers", "jpg"), ("images", "jpg"), ("videos", "mp4"))})
+            out = {kind: [{"id": f"{p['id']}-{kind}-{i}", "name": f"{kind}-{i}.{ext}",
+                           "url": f"{host}/{p['id']}-{kind}-{i}.{ext}"} for i in range(1, n[kind] + 1)]
+                   for kind, ext in (("covers", "jpg"), ("images", "jpg"), ("videos", "mp4"))}
+            if self.sees_vip(acc):      # kho VIP: file riêng tư, tải qua máy chủ (docs/API.md mục 5)
+                for kind, ext, count in (("images", "jpg", VIP_IMAGES), ("videos", "mp4", 1)):
+                    out[kind] += [{"id": f"vip-{kind}-{i}", "name": f"vip-{i}.{ext}", "private": True,
+                                   "url": f"/products/{p['id']}/media/vip-{kind}-{i}/file"} for i in range(1, count + 1)]
+            self.ok(out)
+        elif m := re.fullmatch(r"/v1/products/([\w.-]+)/media/([\w.-]+)/file", path):
+            if acc["plan"] not in ("vip", "admin"):
+                self.fail(409, "VIP_ONLY", "Ảnh, video này chỉ dành cho gói VIP.")
+            elif not any(p["id"] == m[1] for p in self.state["products"]) or not re.fullmatch(r"vip-(images|videos)-\d+", m[2]):
+                self.fail(404, "NOT_FOUND", "File này không còn trong kho VIP. Hãy bấm Đồng bộ kho.")
+            elif m[2].startswith("vip-videos"):
+                self._send(200, make_video(), "video/mp4")
+            else:
+                self._send(200, make_image(f"{m[1]}-{m[2]}"), "image/jpeg")
         else:
             self.fail(404, "NOT_FOUND")
+
+    def sees_vip(self, acc: dict) -> bool:
+        version = self.headers.get("X-App-Version", "")
+        return acc["plan"] in ("vip", "admin") and _version(version) >= _version(VIP_APP_VERSION)
 
     def library(self) -> dict:
         """Phiên bản kho (docs/API.md mục 2): đổi khi danh sách sản phẩm đổi."""
@@ -382,11 +409,14 @@ class Handler(BaseHTTPRequestHandler):
         return {"covers": covers, "images": p["images"] if cap is None else min(cap - covers, p["images"]),
                 "videos": p["videos"] if vids is None else min(vids, p["videos"])}
 
-    def product(self, p: dict, limits: dict) -> dict:
+    def product(self, p: dict, limits: dict, acc: dict) -> dict:
         out = {k: v for k, v in p.items() if k not in ("covers", "images", "videos")}
         if not limits["multi_content"]:
             out["contents"] = p["contents"][:1]
-        return {**out, "media_counts": self.counts(p, limits)}
+        counts = self.counts(p, limits)
+        if self.sees_vip(acc):
+            counts = {**counts, "images": counts["images"] + VIP_IMAGES, "videos": counts["videos"] + 1}
+        return {**out, "media_counts": counts}
 
 
 class MockServer(ThreadingHTTPServer):

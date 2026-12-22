@@ -49,7 +49,7 @@ def test_sync_by_plan(env):
     res = lib.sync(db, lib.fetch_products(client), limits)
     assert res.added == 0 and res.updated == 3
     tea = db.list_products()[0]
-    assert len(tea.contents()) == 4 and tea.remote_info()["images"] == 24
+    assert len(tea.contents()) == 4 and tea.remote_info()["images"] == 24 + mock_api.VIP_IMAGES  # cộng ảnh kho VIP
     assert lib.sync(db, lib.fetch_products(client), limits).updated == 0
 
 

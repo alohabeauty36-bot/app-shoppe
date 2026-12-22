@@ -52,6 +52,7 @@ MESSAGES = {
     "PLAN_REQUIRED": "Chức năng này cần gói VIP.",
     "NOT_FOUND": "Không tìm thấy dữ liệu trên máy chủ.",
     "SHOP_LIMIT": "Shop này vượt số shop của gói. Liên hệ người bán để đổi shop hoặc nâng gói.",
+    "VIP_ONLY": "Ảnh, video này chỉ dành cho gói VIP. Liên hệ người bán để nâng gói.",
 }
 _STATUS_CODES = {401: "TOKEN_INVALID", 404: "NOT_FOUND", 426: "APP_OUTDATED", 429: "RATE_LIMITED"}
 
@@ -318,6 +319,40 @@ class ApiClient:
             failed("BAD_RESPONSE", "Trả lời không phải JSON", resp.status_code)
             raise ApiError("BAD_RESPONSE", "Máy chủ trả dữ liệu không đúng định dạng.", temporary=True)
         return data
+
+    def download(self, path: str) -> requests.Response:
+        """GET có chữ ký, trả luồng để ghi dần ra file (ảnh, video kho VIP, docs/API.md mục 5).
+
+        Nhớ đóng Response (dùng with). Máy chủ báo lỗi thì thành ApiError như request().
+        """
+        if not self.token:
+            raise ApiError("TOKEN_INVALID")
+        for attempt in range(2):
+            headers = {"User-Agent": f"AppShoppe/{__version__}", "X-App-Version": __version__,
+                       "Authorization": f"Bearer {self.token}"}
+            headers.update(self.key.headers("GET", path, "", b"", self._clock_offset))
+            try:
+                resp = (self._session or requests).request("GET", self.base_url + path, headers=headers, timeout=TIMEOUT,
+                                                           allow_redirects=False, stream=True)
+            except requests.RequestException as exc:
+                log.warning("API GET %s: %s", path, exc.__class__.__name__)
+                raise ApiError("OFFLINE", "Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.",
+                               temporary=True) from exc
+            if resp.status_code < 300:
+                return resp
+            try:
+                data = resp.json()
+            except ValueError:
+                data = None
+            resp.close()
+            error = self._error(resp.status_code, data)
+            if error.code == "CLOCK_SKEW":
+                server = data["error"].get("server_time")
+                self._clock_offset = server - time.time() if isinstance(server, int) else 0.0
+            if attempt == 0 and error.code in ("CLOCK_SKEW", "REQUEST_REPLAYED"):
+                continue
+            raise error
+        raise AssertionError("không tới được đây")
 
     @staticmethod
     def _error(status: int, data) -> ApiError:

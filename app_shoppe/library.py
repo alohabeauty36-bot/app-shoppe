@@ -189,6 +189,8 @@ def sync(db, items: list[dict], limits: Limits) -> SyncResult:
 
 
 # ====================================================================== link tải
+_PRIVATE_PATH = re.compile(r"/products/[A-Za-z0-9._-]{1,100}/media/[A-Za-z0-9._-]{1,100}/file")
+
 _DRIVE_HOSTS = {"drive.google.com", "docs.google.com", "drive.usercontent.google.com"}
 
 
@@ -215,6 +217,7 @@ class MediaItem:
     id: str
     url: str
     name: str = ""
+    private: bool = False       # kho VIP: url là đường dẫn trên máy chủ, tải bằng lượt gọi có chữ ký
 
     @property
     def label(self) -> str:
@@ -233,7 +236,10 @@ def _items(rows) -> list[MediaItem]:
     for r in rows if isinstance(rows, list) else []:
         if not isinstance(r, dict) or not _s(r.get("url")):
             continue
-        item = MediaItem(_s(r.get("id")) or _s(r["url"]), _s(r["url"]), _s(r.get("name")))
+        private = r.get("private") is True
+        if private and not _PRIVATE_PATH.fullmatch(_s(r["url"])):
+            continue        # chỉ tải file kho VIP từ đúng máy chủ đã đăng nhập, không gửi token đi nơi khác
+        item = MediaItem(_s(r.get("id")) or _s(r["url"]), _s(r["url"]), _s(r.get("name")), private)
         if item.id not in seen:
             seen.add(item.id)
             out.append(item)
@@ -306,15 +312,25 @@ def _cached(key: str) -> Path | None:
 
 
 def download(item: MediaItem, kind: str, cancelled: Callable[[], bool] = lambda: False,
-             session: requests.Session | None = None) -> Path:
-    """Tải một ảnh ("image") hoặc video ("video") về bộ nhớ tạm, trả về đường dẫn."""
+             session: requests.Session | None = None, client: ApiClient | None = None) -> Path:
+    """Tải một ảnh ("image") hoặc video ("video") về bộ nhớ tạm, trả về đường dẫn.
+
+    File kho VIP (item.private) tải qua máy chủ bằng ``client``; file thường tải thẳng từ nơi chứa.
+    """
     key = hashlib.sha1(f"{item.id}|{item.url}".encode()).hexdigest()
     have = _cached(key)
     if have:
         return have
-    url = direct_url(item.url)
-    if not config.is_safe_url(url):
-        raise MediaError(f"Link tải {item.label} phải là https")
+    if item.private:
+        if client is None:
+            raise MediaError(f"{item.label} thuộc kho VIP, phải tải qua máy chủ")
+        opener = lambda: client.download(item.url)        # noqa: E731
+    else:
+        url = direct_url(item.url)
+        if not config.is_safe_url(url):
+            raise MediaError(f"Link tải {item.label} phải là https")
+        opener = lambda: (session or requests).get(       # noqa: E731
+            url, stream=True, timeout=TIMEOUT, headers={"User-Agent": f"AppShoppe/{__version__}"})
     error: Exception | None = None
     for attempt in range(TRIES):
         if cancelled():
@@ -322,18 +338,23 @@ def download(item: MediaItem, kind: str, cancelled: Callable[[], bool] = lambda:
         if attempt:
             time.sleep(1.5 * attempt)
         try:
-            return _download_once(session or requests, url, item, kind, key, cancelled)
+            return _download_once(opener, item, kind, key, cancelled)
         except requests.RequestException as exc:
             error = exc
             log.warning("Tải %s lỗi (%s), lần %d", item.label, exc.__class__.__name__, attempt + 1)
+        except ApiError as exc:
+            if not exc.temporary:
+                raise MediaError(f"Không tải được {item.label}: {exc}") from exc
+            error = exc
+            log.warning("Tải %s qua máy chủ lỗi (%s), lần %d", item.label, exc.code, attempt + 1)
     raise MediaError(f"Không tải được {item.label}: mất kết nối tới nơi chứa ảnh") from error
 
 
-def _download_once(http, url: str, item: MediaItem, kind: str, key: str, cancelled) -> Path:
+def _download_once(opener: Callable[[], requests.Response], item: MediaItem, kind: str, key: str, cancelled) -> Path:
     limit = VIDEO_MAX_BYTES if kind == "video" else IMAGE_MAX_BYTES
     part = cache_dir() / f"{key}.{uuid.uuid4().hex[:8]}.part"
     try:
-        with http.get(url, stream=True, timeout=TIMEOUT, headers={"User-Agent": f"AppShoppe/{__version__}"}) as resp:
+        with opener() as resp:
             if resp.status_code >= 500:
                 raise requests.HTTPError(f"HTTP {resp.status_code}")
             if resp.status_code in (401, 403, 404):
@@ -400,7 +421,7 @@ class CloudMedia:
     video_note: str = ""        # kho có video nhưng không dùng được cái nào
 
 
-def _take(pool: list[MediaItem], need: int, cancelled, on_done) -> list[Path]:
+def _take(pool: list[MediaItem], need: int, cancelled, on_done, client: ApiClient | None = None) -> list[Path]:
     """Tải đủ ``need`` ảnh theo thứ tự trong pool; ảnh lỗi thì lấy ảnh kế tiếp."""
     got: list[Path] = []
     last: Exception | None = None
@@ -408,7 +429,7 @@ def _take(pool: list[MediaItem], need: int, cancelled, on_done) -> list[Path]:
     with ThreadPoolExecutor(max_workers=4) as ex:
         while len(got) < need and rest:
             take, rest = rest[:need - len(got)], rest[need - len(got):]
-            for fut in [ex.submit(download, item, "image", cancelled) for item in take]:
+            for fut in [ex.submit(download, item, "image", cancelled, client=client) for item in take]:
                 try:
                     got.append(fut.result())
                     on_done(len(got))
@@ -432,19 +453,19 @@ def prepare(client: ApiClient, product: Product, limits: Limits, frame: str = ""
     covers = rng.sample(media.covers, len(media.covers))
     total = 1 + GALLERY_IMAGES
     progress(f"Đang tải ảnh từ kho (0/{total})")
-    cover = _take(covers, 1, cancelled, lambda n: progress(f"Đang tải ảnh từ kho (1/{total})"))[0]
+    cover = _take(covers, 1, cancelled, lambda n: progress(f"Đang tải ảnh từ kho (1/{total})"), client)[0]
     pool = [i for i in media.images if hashlib.sha1(f"{i.id}|{i.url}".encode()).hexdigest() != cover.stem]
     if len(pool) < GALLERY_IMAGES:
         raise MediaError(f"Sản phẩm trong kho có {len(pool)} ảnh ngoài ảnh đại diện, cần ít nhất {GALLERY_IMAGES}")
     gallery = _take(rng.sample(pool, len(pool)), GALLERY_IMAGES, cancelled,
-                    lambda n: progress(f"Đang tải ảnh từ kho ({n + 1}/{total})"))
+                    lambda n: progress(f"Đang tải ảnh từ kho ({n + 1}/{total})"), client)
     out = CloudMedia(ImagePlan(str(cover), [str(p) for p in gallery], frame, from_library=True))
     if with_video and media.videos:
         reasons = []
         for item in rng.sample(media.videos, min(VIDEO_TRIES, len(media.videos))):
             progress(f"Đang tải video từ kho: {item.label}")
             try:
-                path = download(item, "video", cancelled)
+                path = download(item, "video", cancelled, client=client)
                 reason = check_video(path)
             except MediaError as exc:
                 reason = str(exc)

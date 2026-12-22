@@ -255,3 +255,32 @@ def test_old_server_404_stops_calls_for_a_while(env):
     server.RequestHandlerClass = mock_api.Handler
     post_sync.sync(client, db)
     assert db.pending_post_reports() == []
+
+
+def test_vip_media_downloaded_through_server(env):
+    """Kho VIP: file riêng tư tải qua máy chủ bằng lượt gọi có chữ ký, gói Thường không nhận."""
+    _, device = env
+    client, db, limits = device("vip", "may-vip")
+    lib.sync(db, lib.fetch_products(client), limits)
+    tea = db.list_products()[0]
+    media = lib.fetch_media(client, tea.remote_id, limits)
+    private = [i for i in media.images + media.videos if i.private]
+    assert len(private) == mock_api.VIP_IMAGES + 1
+    assert all(i.url.startswith(f"/products/{tea.remote_id}/media/") for i in private)
+    with pytest.raises(lib.MediaError, match="tải qua máy chủ"):
+        lib.download(private[0], "image")
+    path = lib.download(private[0], "image", client=client)
+    assert path.suffix == ".jpg" and path.stat().st_size > 0
+    video = next(i for i in private if i in media.videos)
+    assert lib.download(video, "video", client=client).suffix == ".mp4"
+
+    # Gói Thường không nhận file VIP, gọi thẳng cũng bị từ chối mà không bị đăng xuất
+    thuong, _, tlimits = device("thuong", "may-thuong")
+    assert not [i for i in lib.fetch_media(thuong, tea.remote_id, tlimits).images if i.private]
+    with pytest.raises(lib.MediaError, match="gói VIP") as err:
+        lib.download(lib.MediaItem("x", private[1].url, "vip.jpg", True), "image", client=thuong)
+    assert thuong.token
+
+    # Link riêng tư phải là đường dẫn trên máy chủ: không gửi token sang nơi khác
+    bad = lib.parse_media({"images": [{"id": "z", "url": "https://la.vn/products/a/media/b/file", "private": True}]}, limits)
+    assert bad.images == []

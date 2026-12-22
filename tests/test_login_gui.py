@@ -324,3 +324,32 @@ def test_forced_update_while_running(window, env, monkeypatch):
     wait(lambda: "thoát" in shown)
     assert shown[0] == (True, True)
     monkeypatch.undo()
+
+
+def test_library_change_shows_banner_and_sync_hides_it(window, env):
+    server, _ = env
+    win = window("vip")
+    wait(lambda: not win.notice_bar.isHidden())
+    labels = [w.text() for w in win.notice_bar.findChildren(QtWidgets.QLabel) if w.isVisibleTo(win.notice_bar)]
+    n = len(server.state["products"])
+    assert any(f"Kho có {n} sản phẩm mới" in t for t in labels)
+    sync = next(b for b in win.notice_bar.findChildren(QtWidgets.QPushButton) if b.text() == "Đồng bộ ngay")
+    sync.click()
+    wait(lambda: win.notice_bar.isHidden())
+    assert win.db.get_setting("library_seen") == win.account.client.library["version"]
+    assert any(p.remote_id for p in win.db.list_products())
+
+    # Người bán thêm sản phẩm: lần hỏi máy chủ sau báo 1 sản phẩm mới; Để sau thì ẩn tới khi kho đổi tiếp
+    server.state["products"].append({**server.state["products"][0], "id": "tra-moi"})
+    win.account.refresh()
+    wait(lambda: not win.notice_bar.isHidden())
+    later = next(b for b in win.notice_bar.findChildren(QtWidgets.QPushButton) if b.text() == "Để sau")
+    assert any("Kho có 1 sản phẩm mới" in w.text() for w in win.notice_bar.findChildren(QtWidgets.QLabel))
+    later.click()
+    assert win.notice_bar.isHidden()
+    win.account.refresh()                       # kho không đổi thêm: không hiện lại
+    end = time.time() + 0.8
+    while time.time() < end:
+        QtWidgets.QApplication.processEvents()
+        time.sleep(0.01)
+    assert win.notice_bar.isHidden()

@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.21.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.22.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -80,6 +80,7 @@ Giới hạn cần biết: app Python đóng gói .exe vẫn có thể bị ngư
 - **Nhiều máy cùng tài khoản**: app lấy lượt đăng của máy khác, sản phẩm kho đã đăng lên cùng shop (cùng mã Shopee) được đánh dấu "Đã đăng" ở Theo shop, ghi chú "Đăng từ máy khác cùng tài khoản".
 - Gói Thường: máy chủ chia cho mỗi khách một bộ tên và 9 ảnh khác nhau trong kho, để các shop gói Thường không đăng trùng hệt nhau.
 - Khi tải ảnh kho, app gửi kèm mã shop sắp đăng; máy chủ chỉ đưa ảnh cho shop được đăng. **Xem thử ảnh** sản phẩm kho dùng mã một shop đã đăng trên máy này, nên máy mới cần đăng 1 lượt trước khi xem thử (khi người bán bật bắt buộc).
+- **Kho có sản phẩm mới** (từ 0.22.0): người bán thêm, sửa sản phẩm kho thì trong vòng 30 phút (hoặc khi mở app) hiện dải "Kho có N sản phẩm mới" với nút **Đồng bộ ngay** và **Để sau**. App không tự đồng bộ; bấm Để sau thì dải ẩn tới khi kho đổi tiếp.
 - **Thông báo của người bán** hiện thành dải trên cùng cửa sổ (bảo trì, sản phẩm mới...). Bấm **Đã đọc** thì ẩn trên máy này.
 - **Tự gia hạn bằng chuyển khoản**: người bán bật ở trang quản trị thì hộp thoại **Tài khoản** hiện ngân hàng, số tài khoản, nội dung (ví dụ `GH15`) và bảng giá. Chuyển đúng số tiền và nội dung là được cộng tháng ngay, bấm **Kiểm tra lại** để thấy hạn mới. Tài khoản đã hết hạn thì trang đăng nhập ghi sẵn cách chuyển khoản.
 - Chế độ nội bộ (không có `API_URL`) không dùng phần này.

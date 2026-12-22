@@ -127,6 +127,33 @@ def to_product(item: dict, limits: Limits) -> Product | None:
 LOCAL_FIELDS = ("price", "stock", "sku", "category")
 
 
+SEEN_KEY = "library_seen"       # phiên bản kho lúc đồng bộ gần nhất
+LATER_KEY = "library_later"     # phiên bản kho khách bấm "Để sau"
+
+
+def local_count(db) -> int:
+    """Số sản phẩm kho trên máy còn trong kho (chưa bị người bán gỡ)."""
+    return sum(1 for p in db.list_products() if p.remote_id and not p.remote_info().get("removed"))
+
+
+def change_notice(db, info: dict | None) -> str:
+    """Câu báo kho có thay đổi so với lần đồng bộ trước, '' = không cần báo.
+
+    info: phần "library" của /me. Máy chưa ghi phiên bản (vừa lên bản mới) mà số sản phẩm khớp thì coi như đã đồng bộ.
+    """
+    if not info:
+        return ""
+    seen = db.get_setting(SEEN_KEY)
+    have = local_count(db)
+    if not seen and have and have == info["count"]:
+        db.set_setting(SEEN_KEY, info["version"])
+        return ""
+    if info["version"] in (seen, db.get_setting(LATER_KEY)):
+        return ""
+    new = info["count"] - have
+    return f"Kho có {new} sản phẩm mới." if new > 0 else "Kho sản phẩm vừa được cập nhật (sản phẩm, tên hoặc ảnh)."
+
+
 def sync(db, items: list[dict], limits: Limits) -> SyncResult:
     """Ghi danh sách kho vào database. Sản phẩm không còn trong kho được giữ lại nhưng không đăng được."""
     res = SyncResult()

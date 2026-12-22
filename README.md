@@ -1,6 +1,6 @@
 # App Shoppe – quản lý nhiều tài khoản Shopee bằng Chrome profile + proxy
 
-**Bản 0.22.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
+**Bản 0.23.0.** Mỗi tài khoản Shopee là một profile trình duyệt riêng (cookie, đăng nhập tách biệt), mỗi profile gán một proxy. Trình duyệt được mở bằng Playwright, nên các bản sau có thể thêm tự động điền form đăng sản phẩm.
 
 ## Chạy nhanh: bấm đúp RUN.bat
 
@@ -40,7 +40,7 @@ Chức năng này **mặc định tắt**: dòng `API_URL` trong `app_shoppe/con
 | | Gói Thường | Gói VIP |
 |---|---|---|
 | Số shop | 3 (máy chủ đổi được theo từng tài khoản) | Không giới hạn |
-| Kho sản phẩm | 9 ảnh, 1-2 video mỗi sản phẩm | Không giới hạn ảnh, video |
+| Kho sản phẩm | 9 ảnh, 1-2 video mỗi sản phẩm | Không giới hạn ảnh, video, thêm ảnh, video kho VIP (từ 0.23.0) |
 | Tên, mô tả | 1 bộ cho mọi shop | Nhiều bộ theo từng đợt, mỗi shop một bộ |
 | Chức năng còn lại | Đủ | Đủ |
 
@@ -417,7 +417,7 @@ app_shoppe/
   account.py        tài khoản: gọi API, gói Thường / VIP, nhớ phiên, dùng tạm khi mất mạng
   post_sync.py      khai shop với máy chủ trước khi đăng, gửi kết quả lượt đăng, nhận lượt đăng của máy khác
   device_key.py     khóa riêng của máy, ký từng lượt gọi máy chủ
-  library.py        Kho sản phẩm: đồng bộ, tải ảnh / video từ Google Drive, bộ nhớ tạm
+  library.py        Kho sản phẩm: đồng bộ, tải ảnh / video từ Google Drive (kho VIP: qua máy chủ, có chữ ký), bộ nhớ tạm
   learn.py          học cách điền form từ file ghi thao tác của extension
   products.py       đọc Excel sản phẩm, chuẩn hóa trọng lượng/kích thước/ngành hàng, kiểm tra
   pacing.py         đăng theo nhịp: xếp lịch theo hạn mức / ngày, nghỉ ngẫu nhiên, khung giờ

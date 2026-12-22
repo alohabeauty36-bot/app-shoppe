@@ -52,6 +52,7 @@ App hiện nguyên văn `message` cho khách. Để trống `message` thì app d
 | 403 | `IP_BLOCKED` | Địa chỉ IP đang bị chặn | Coi như mất mạng, cho dùng tạm |
 | 404 | `NOT_FOUND` | Không có sản phẩm này | Báo lỗi lượt đăng |
 | 409 | `SHOP_LIMIT` | Shop này vượt số shop của gói. Thêm `"max_shops"` | Báo lỗi lượt đăng, không đăng xuất |
+| 409 | `VIP_ONLY` | Tải file kho VIP khi gói không được nhận (mục 5) | Bỏ file đó, lấy file khác |
 | 409 | `SHOP_UNKNOWN`, `SHOP_REQUIRED` | Lấy ảnh kho với mã shop chưa khai, hoặc thiếu mã shop khi người bán bắt buộc (mục 5) | Báo lỗi lượt đăng |
 | 413 | `TOO_LARGE` | Gói tin quá 64 KB | Báo lỗi |
 | 426 | `APP_OUTDATED` | Bắt buộc lên bản mới. Thêm `"url"` là link tải https | Về trang đăng nhập, hiện nút Tải bản mới |
@@ -347,6 +348,19 @@ Cần biết trước:
 
 - Google giới hạn lượt tải mỗi file trong ngày nhưng không công bố con số. Nhiều khách cùng tải một ảnh có thể bị chặn tạm. App sẽ báo lỗi rõ và thử ảnh khác nếu kho còn ảnh.
 - Trường `url` nhận **mọi link https tải thẳng**. Khi đông khách, bạn chuyển ảnh sang Cloudflare R2, S3 hay máy chủ riêng, chỉ cần đổi link trong API, không phải sửa app.
+
+### Kho VIP: file riêng tư, tải qua máy chủ
+
+Từ app 0.23.0. Với gói được nhận kho VIP, máy chủ thêm vào cuối `images`, `videos` (có thể cả `covers`) các file trong thư mục VIP riêng tư:
+
+```json
+{"id": "1VipXyz", "name": "vip-1.jpg", "private": true, "url": "/products/tra-dinh-lang/media/1VipXyz/file"}
+```
+
+- `private: true`: `url` là đường dẫn trên chính máy chủ này, sau phần `/v1`. App chỉ nhận đường dẫn dạng `/products/<mã>/media/<mã file>/file`, không gửi token đi nơi khác.
+- App tải bằng `GET <url>` có token và chữ ký như mọi lượt gọi khác (mục Bảo mật). Máy chủ trả thẳng nội dung file, không phải JSON.
+- Lỗi: `409 VIP_ONLY` khi gói không được nhận kho VIP (không đăng xuất), `404 NOT_FOUND` khi file không còn, `502 DRIVE_ERROR` khi Google lỗi. App bỏ file đó, lấy file khác.
+- App cũ hơn 0.23.0 (header `X-App-Version`) không được gửi các file này, và `media_counts` ở mục 4 cũng không tính chúng.
 
 ## 6. Bản mới của phần mềm: `GET /app/latest`
 

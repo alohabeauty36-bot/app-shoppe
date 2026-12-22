@@ -367,6 +367,9 @@ class ProductsTab(QWidget):
             result = library.sync(self.db, items, ctl.limits)
             self.refresh()
             self.main.status(result.text(), 15000)
+            synced = getattr(self.main, "library_synced", None)
+            if synced:
+                synced()
 
         ctl.run(lambda: library.fetch_products(ctl.client), done)
 

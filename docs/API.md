@@ -216,6 +216,16 @@ Các mục trong `settings`:
 
 App bỏ qua từng mục lạ hoặc sai kiểu, các mục còn lại vẫn áp dụng. Thiếu hẳn `config` thì app giữ cài đặt nhận lần trước. Bot token, Chat ID và proxy của khách không điều khiển được từ máy chủ.
 
+### Kho có thay đổi: `library`
+
+Từ app 0.22.0. `/auth/login` và `/me` trả thêm:
+
+```json
+"library": {"version": "3f9c1a7b2e4d6f80", "count": 42}
+```
+
+`version` đổi khi người bán thêm, ẩn, sửa sản phẩm, đổi đợt, thay bộ tên hay ảnh; `count` là số sản phẩm đăng được trong kho. App nhớ `version` của lần đồng bộ kho gần nhất. Khác thì hiện dải "Kho có sản phẩm mới" kèm nút **Đồng bộ ngay**; khách tự quyết, app không tự đồng bộ. Khách bấm **Để sau** thì dải ẩn tới khi kho đổi tiếp.
+
 ### Tự gia hạn bằng chuyển khoản: `renew`
 
 Từ app 0.21.0. Bạn bật thanh toán ở trang quản trị thì `/auth/login` và `/me` trả thêm `renew` (gói của khách không có giá thì không có trường này):

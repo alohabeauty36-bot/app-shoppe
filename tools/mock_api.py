@@ -286,7 +286,7 @@ class Handler(BaseHTTPRequestHandler):
         token = secrets.token_urlsafe(32)
         self.state["tokens"][token_key(token)] = (name, device, public)
         self.server.save_tokens()
-        self.ok({"token": token, "account": self.public(name, acc), "config": self.state["config"], **self.renew(acc)})
+        self.ok({"token": token, "account": self.public(name, acc), "config": self.state["config"], "library": self.library(), **self.renew(acc)})
 
     def do_GET(self) -> None:  # noqa: N802
         url = urlparse(self.path)
@@ -305,7 +305,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         limits = PLANS[acc["plan"]]["limits"]
         if path == "/v1/me":
-            self.ok({"account": self.public(acc["username"], acc), "config": self.state["config"], **self.renew(acc)})
+            self.ok({"account": self.public(acc["username"], acc), "config": self.state["config"], "library": self.library(), **self.renew(acc)})
         elif path == "/v1/products":
             qs = parse_qs(url.query)
             page, per = int(qs.get("page", ["1"])[0]), int(qs.get("per_page", ["100"])[0])
@@ -334,6 +334,11 @@ class Handler(BaseHTTPRequestHandler):
                      for kind, ext in (("covers", "jpg"), ("images", "jpg"), ("videos", "mp4"))})
         else:
             self.fail(404, "NOT_FOUND")
+
+    def library(self) -> dict:
+        """Phiên bản kho (docs/API.md mục 2): đổi khi danh sách sản phẩm đổi."""
+        text = json.dumps(self.state["products"], sort_keys=True, ensure_ascii=False, default=str)
+        return {"version": hashlib.sha256(text.encode()).hexdigest()[:16], "count": len(self.state["products"])}
 
     def renew(self, acc: dict) -> dict:
         info = self.state["renew"]

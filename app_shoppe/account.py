@@ -193,6 +193,13 @@ def parse_renew(d) -> dict | None:
     return {**text, "prices": prices} if all(text.values()) and prices else None
 
 
+def parse_library(d) -> dict | None:
+    """Phần "library" của /me: phiên bản kho để báo kho có thay đổi. Sai kiểu thì None."""
+    if isinstance(d, dict) and isinstance(d.get("version"), str) and d["version"] and isinstance(d.get("count"), int):
+        return {"version": d["version"][:64], "count": max(0, d["count"])}
+    return None
+
+
 def money(n: int) -> str:
     return f"{n:,}".replace(",", ".") + "đ"
 
@@ -247,6 +254,7 @@ class ApiClient:
         self._clock_offset = 0.0            # chênh lệch với giờ máy chủ, khi đồng hồ máy khách sai
         self.config: dict | None = None     # phần "config" máy chủ trả gần nhất (remote_config.py)
         self.renew: dict | None = None      # cách tự gia hạn bằng chuyển khoản, None = người bán chưa bật
+        self.library: dict | None = None    # phiên bản kho {"version", "count"}, None = máy chủ cũ chưa gửi
         self._failures: deque[dict] = deque(maxlen=50)  # lượt gọi không tới được máy chủ, báo lại khi có mạng
         self._session = session
 
@@ -337,6 +345,7 @@ class ApiClient:
         self.token = token
         self.config = data.get("config")
         self.renew = parse_renew(data.get("renew"))
+        self.library = parse_library(data.get("library"))
         return account
 
     def me(self) -> Account:
@@ -344,6 +353,7 @@ class ApiClient:
         account = Account.from_dict(data.get("account"))
         self.config = data.get("config")
         self.renew = parse_renew(data.get("renew"))
+        self.library = parse_library(data.get("library"))
         return account
 
     def logout(self) -> None:

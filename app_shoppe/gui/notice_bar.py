@@ -18,6 +18,12 @@ class NoticeBar(QWidget):
         self.lay = QVBoxLayout(self)
         self.lay.setContentsMargins(16, 10, 16, 0)
         self.lay.setSpacing(6)
+        self._library: tuple[str, object, object] | None = None
+        self.reload()
+
+    def set_library(self, text: str, on_sync=None, on_later=None) -> None:
+        """Dải "Kho có sản phẩm mới" kèm nút Đồng bộ ngay, Để sau. text rỗng thì bỏ dải."""
+        self._library = (text, on_sync, on_later) if text else None
         self.reload()
 
     def reload(self) -> None:
@@ -28,7 +34,29 @@ class NoticeBar(QWidget):
         items = remote_config.notices(self.db)
         for n in items:
             self.lay.addWidget(self._row(n))
-        self.setVisible(bool(items))
+        if self._library:
+            self.lay.addWidget(self._library_row(*self._library))
+        self.setVisible(bool(items) or self._library is not None)
+
+    def _library_row(self, text: str, on_sync, on_later) -> QFrame:
+        fg, bg = theme.PILLS["info"]
+        box = QFrame()
+        box.setObjectName("LibraryRow")
+        box.setStyleSheet(f"#LibraryRow {{ background: {bg}; border-radius: 8px; }} #LibraryRow QLabel {{ color: {fg}; }}")
+        label = QLabel(text + " Bấm Đồng bộ ngay để lấy về trang Sản phẩm.")
+        label.setWordWrap(True)
+        sync = QPushButton("Đồng bộ ngay")
+        theme.mark_primary(sync)
+        sync.clicked.connect(on_sync)
+        later = QPushButton("Để sau")
+        later.setToolTip("Ẩn tới khi kho thay đổi tiếp")
+        later.clicked.connect(on_later)
+        row = QHBoxLayout(box)
+        row.setContentsMargins(14, 8, 8, 8)
+        row.addWidget(label, 1)
+        row.addWidget(sync, 0, Qt.AlignmentFlag.AlignTop)
+        row.addWidget(later, 0, Qt.AlignmentFlag.AlignTop)
+        return box
 
     def _row(self, n: dict) -> QFrame:
         fg, bg = theme.PILLS["warning" if n["level"] == "warn" else "info"]

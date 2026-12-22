@@ -252,6 +252,7 @@ class MainWindow(QMainWindow):
 
             self.notice_bar = NoticeBar(self.db)
             self.tabs.add_top_widget(self.notice_bar)
+            QTimer.singleShot(0, self.check_library)
         self.setCentralWidget(self.tabs)
         self.statusBar().setSizeGripEnabled(False)
 
@@ -309,6 +310,28 @@ class MainWindow(QMainWindow):
     def _on_account_changed(self) -> None:
         self._show_account()
         self.schedule_refresh()
+        self.check_library()
+
+    # ---------------------------------------------------------------- kho có thay đổi
+    def check_library(self) -> None:
+        """Máy chủ báo phiên bản kho khác lần đồng bộ trước: hiện dải "Kho có sản phẩm mới" cho khách tự quyết."""
+        if getattr(self, "notice_bar", None) is None or self.account is None or not self.account.logged_in:
+            return
+        text = library.change_notice(self.db, self.account.client.library)
+        self.notice_bar.set_library(text, self.products_tab.sync_library, self._library_later)
+
+    def _library_later(self) -> None:
+        if self.account is not None and self.account.client.library:
+            self.db.set_setting(library.LATER_KEY, self.account.client.library["version"])
+        self.notice_bar.set_library("")
+
+    def library_synced(self) -> None:
+        """Đồng bộ kho xong: nhớ phiên bản kho, bỏ dải báo."""
+        info = self.account.client.library if self.account is not None else None
+        if info:
+            self.db.set_setting(library.SEEN_KEY, info["version"])
+        if getattr(self, "notice_bar", None) is not None:
+            self.notice_bar.set_library("")
 
     def _on_remote_config(self) -> None:
         self._apply_workers()

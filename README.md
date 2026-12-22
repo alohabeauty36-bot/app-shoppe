@@ -75,7 +75,7 @@ Giới hạn cần biết: app Python đóng gói .exe vẫn có thể bị ngư
 ### Số shop do máy chủ giữ, báo lượt đăng (từ 0.21.0)
 
 - **Trước mỗi lượt đăng**, app đọc mã người dùng Shopee của profile (cookie `SPC_U`, có sau khi đăng nhập Shopee) và khai với máy chủ. Máy chủ tính số shop chung mọi máy của tài khoản. Shop vượt gói thì lượt báo lỗi ở bước đầu, kèm tên các shop đang dùng; khách nhờ người bán xóa shop cũ ở trang quản trị rồi bấm **Đăng lại**.
-- Mất mạng: shop đã được máy chủ cho đăng trước đây thì đăng tiếp, shop đăng lần đầu phải chờ có mạng. Máy chủ chưa có chức năng này hoặc người bán tắt nó thì app không chặn.
+- Mất mạng: shop đã được máy chủ cho đăng trước đây thì đăng tiếp, shop đăng lần đầu phải chờ có mạng. Máy chủ chưa có chức năng này hoặc người bán tắt nó thì app không chặn; gặp máy chủ chưa lên bản mới thì app thôi gọi các API shop, lượt đăng trong 6 giờ (máy chủ cũ đếm lượt gọi API không có là gọi sai và có thể tự chặn IP).
 - **Sau mỗi lượt** (đã lưu, shop có sẵn, lỗi) app gửi kết quả cho người bán: tên sản phẩm, mã kho, mã shop, ghi chú lỗi. Không gửi mô tả, ảnh, proxy hay mật khẩu. Mất mạng thì giữ trong máy, gửi khi có mạng (giữ tối đa 29 ngày).
 - **Nhiều máy cùng tài khoản**: app lấy lượt đăng của máy khác, sản phẩm kho đã đăng lên cùng shop (cùng mã Shopee) được đánh dấu "Đã đăng" ở Theo shop, ghi chú "Đăng từ máy khác cùng tài khoản".
 - Gói Thường: máy chủ chia cho mỗi khách một bộ tên và 9 ảnh khác nhau trong kho, để các shop gói Thường không đăng trùng hệt nhau.

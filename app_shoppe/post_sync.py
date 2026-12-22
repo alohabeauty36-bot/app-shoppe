@@ -23,6 +23,10 @@ SHOP_COOKIE_URLS = ["https://shopee.vn", "https://banhang.shopee.vn"]
 SINCE_KEY = "posts_since"
 OWNER_KEY = "posts_owner"       # tài khoản của mốc đọc lượt đăng, dấu shop và kết quả chưa gửi
 SHOP_CACHE = timedelta(hours=1)  # shop máy chủ vừa cho đăng: trong khoảng này không hỏi lại
+# Máy chủ chưa lên bản có API này (404): thôi gọi một lúc. Máy chủ cũ đếm 404 là gọi sai, gọi mãi sẽ bị tự chặn IP
+MISSING_KEY = "posts_api_missing"
+MISSING_FOR = 6 * 3600
+MISSING_CODES = {"NOT_FOUND", "HTTP_404", "HTTP_405"}
 # Máy chủ chưa có API này (bản cũ) hoặc người bán đang tắt nó: không chặn khách
 SKIP_CODES = {"NOT_FOUND", "API_DISABLED", "HTTP_404", "HTTP_405"}
 
@@ -37,6 +41,18 @@ def shop_key_from_cookies(cookies: list[dict]) -> str:
         if re.fullmatch(r"\d{1,20}", value) and value != "0":
             return value
     return ""
+
+
+def _server_missing(db) -> bool:
+    try:
+        return time.time() < float(db.get_setting(MISSING_KEY) or 0)
+    except ValueError:
+        return False
+
+
+def _note_error(db, exc: ApiError) -> None:
+    if exc.code in MISSING_CODES:
+        db.set_setting(MISSING_KEY, str(time.time() + MISSING_FOR))
 
 
 def use_account(db, account_id: str) -> None:
@@ -69,9 +85,12 @@ def check_shop(client: ApiClient, db, profile_id: int, profile_name: str, key: s
     known, ok_at = db.profile_shop(profile_id)
     if known == key and _fresh(ok_at):
         return ""       # vừa được cho đăng: đăng nhiều lượt liền nhau không phải hỏi lại mỗi lượt
+    if _server_missing(db):
+        return ""
     try:
         client.register_shop(key, profile_name)
     except ApiError as exc:
+        _note_error(db, exc)
         if exc.code == "SHOP_LIMIT":
             db.set_profile_shop(profile_id, key, ok=False)
             return str(exc)
@@ -92,7 +111,7 @@ def check_shop(client: ApiClient, db, profile_id: int, profile_name: str, key: s
 def send_reports(client: ApiClient, db) -> int:
     """Gửi các kết quả lượt đăng còn giữ. Trả về số lượt đã gửi; mất mạng thì để lần sau."""
     sent = 0
-    while True:
+    while not _server_missing(db):
         rows = db.pending_post_reports(50)
         if not rows:
             return sent
@@ -103,6 +122,7 @@ def send_reports(client: ApiClient, db) -> int:
         try:
             client.report_posts(posts)
         except ApiError as exc:
+            _note_error(db, exc)
             if exc.temporary or exc.code in SKIP_CODES:
                 return sent         # thử lại lần sau
             if exc.code != "INVALID_INPUT":
@@ -110,6 +130,7 @@ def send_reports(client: ApiClient, db) -> int:
             log.warning("Máy chủ không nhận %d kết quả lượt đăng: %s", len(rows), exc)
         db.drop_post_reports([r["ref"] for r in rows])
         sent += len(rows)
+    return sent
 
 
 def pull_posts(client: ApiClient, db) -> int:
@@ -119,10 +140,11 @@ def pull_posts(client: ApiClient, db) -> int:
     except ValueError:
         since = 0
     added = 0
-    for _ in range(20):     # tối đa 10.000 lượt mỗi lần
+    for _ in range(20 if not _server_missing(db) else 0):     # tối đa 10.000 lượt mỗi lần
         try:
             items, since_new, more = client.posts_since(since)
         except ApiError as exc:
+            _note_error(db, exc)
             if exc.temporary or exc.code in SKIP_CODES:
                 return added
             raise

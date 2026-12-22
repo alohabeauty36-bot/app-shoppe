@@ -229,3 +229,29 @@ def test_switch_account_drops_old_account_data(env):
     assert db.pending_post_reports() == [] and db.get_setting(post_sync.SINCE_KEY) == "0"
     assert db.profile_shop(pid) == ("111", "")
     assert db.get_setting(post_sync.OWNER_KEY) == "tk1"
+
+
+def test_old_server_404_stops_calls_for_a_while(env):
+    """Máy chủ chưa lên bản mới đếm 404 là gọi sai và tự chặn IP: app gặp 404 thì thôi gọi 6 giờ."""
+    server, device = env
+    client, db, limits = device("vip", "may1")
+    lib.sync(db, lib.fetch_products(client), limits)
+    pid = db.add_profile(Profile(name="Shop")).id
+    calls = []
+
+    def missing(self, *args):
+        calls.append(self.path)
+        self.fail(404, "NOT_FOUND", "Không có API này.")
+
+    server.RequestHandlerClass = type("OldServer", (mock_api.Handler,), {"shop": missing, "save_posts": missing})
+    assert post_sync.check_shop(client, db, pid, "Shop", "111") == ""
+    _job(db, db.list_products()[0], pid, JOB_SAVED)
+    post_sync.sync(client, db)
+    assert post_sync.check_shop(client, db, pid, "Shop", "222") == ""
+    post_sync.sync(client, db)
+    assert calls == ["/v1/shops"]
+    assert len(db.pending_post_reports()) == 1          # giữ lại, gửi khi máy chủ đã lên bản mới
+    db.set_setting(post_sync.MISSING_KEY, "0")          # hết 6 giờ
+    server.RequestHandlerClass = mock_api.Handler
+    post_sync.sync(client, db)
+    assert db.pending_post_reports() == []

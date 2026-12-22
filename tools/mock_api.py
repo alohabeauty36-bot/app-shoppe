@@ -100,7 +100,7 @@ def _in_days(n: int) -> str:
 def default_state() -> dict:
     def account(i, name, plan, days, locked=False, max_devices=1):
         return {"id": f"tk{i}", "full_name": name, "plan": plan, "expires_at": _in_days(days), "locked": locked,
-                "max_devices": max_devices, "devices": set()}
+                "max_devices": max_devices, "devices": set(), "shops": []}
 
     def product(pid, line, names, covers, images, videos, price):
         return {"id": pid, "product_line": line, "covers": covers, "images": images, "videos": videos,
@@ -134,7 +134,12 @@ def default_state() -> dict:
         # Cài đặt người bán đặt từ trang quản trị (docs/API.md, mục 2). Thử: thêm vào "settings", vd
         # "post_pace_per_day": {"value": 5, "locked": True}
         "reported": [],     # lỗi gọi API app báo lại
-        "config": {"version": "thu", "settings": {}, "form": {}, "contact": ""},
+        "posts": [],        # lượt đăng app báo lại (docs/API.md mục 9), mỗi dòng có thêm "username", "device"
+        "config": {"version": "thu", "settings": {}, "form": {}, "contact": "",
+                   # Thông báo của người bán (docs/API.md mục 2). Thử: [{"id": 1, "text": "Bảo trì tối nay", "level": "warn"}]
+                   "notices": []},
+        # Tự gia hạn bằng chuyển khoản (docs/API.md mục 2, renew). Thử: đặt {"bank": "Vietcombank", ...}
+        "renew": None,
         "app": {"version": "0.0.1", "url": "", "sha256": "", "notes": [], "published_at": _in_days(0)},
     }
 
@@ -244,6 +249,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.state["reported"] += json.loads(raw)["errors"]
                 self._send(204, b"", "application/json")
             return
+        if path == "/v1/shops":
+            if (acc := self.account(raw)) is not None:
+                self.shop(acc, json.loads(raw))
+            return
+        if path == "/v1/posts":
+            if (acc := self.account(raw)) is not None:
+                self.save_posts(acc, json.loads(raw).get("posts") or [])
+            return
         if path != "/v1/auth/login":
             self.fail(404, "NOT_FOUND")
             return
@@ -273,7 +286,7 @@ class Handler(BaseHTTPRequestHandler):
         token = secrets.token_urlsafe(32)
         self.state["tokens"][token_key(token)] = (name, device, public)
         self.server.save_tokens()
-        self.ok({"token": token, "account": self.public(name, acc), "config": self.state["config"]})
+        self.ok({"token": token, "account": self.public(name, acc), "config": self.state["config"], **self.renew(acc)})
 
     def do_GET(self) -> None:  # noqa: N802
         url = urlparse(self.path)
@@ -292,17 +305,27 @@ class Handler(BaseHTTPRequestHandler):
             return
         limits = PLANS[acc["plan"]]["limits"]
         if path == "/v1/me":
-            self.ok({"account": self.public(acc["username"], acc), "config": self.state["config"]})
+            self.ok({"account": self.public(acc["username"], acc), "config": self.state["config"], **self.renew(acc)})
         elif path == "/v1/products":
             qs = parse_qs(url.query)
             page, per = int(qs.get("page", ["1"])[0]), int(qs.get("per_page", ["100"])[0])
             rows = self.state["products"]
             self.ok({"page": page, "total_pages": max(1, -(-len(rows) // per)),
                      "items": [self.product(p, limits) for p in rows[(page - 1) * per:page * per]]})
+        elif path == "/v1/posts":
+            since = int(parse_qs(url.query).get("since", ["0"])[0])
+            rows = [p for p in self.state["posts"] if p["username"] == acc["username"] and p["id"] > since
+                    and p["status"] in ("posted", "exists")][:500]
+            self.ok({"items": [{k: v for k, v in p.items() if k not in ("username", "device", "ref")} for p in rows],
+                     "next": rows[-1]["id"] if rows else since, "more": False})
         elif m := re.fullmatch(r"/v1/products/([\w.-]+)/media", path):
             p = next((p for p in self.state["products"] if p["id"] == m[1]), None)
             if p is None:
                 self.fail(404, "NOT_FOUND")
+                return
+            shop = parse_qs(url.query).get("shop", [""])[0]
+            if shop and shop not in self.state["accounts"][acc["username"]]["shops"]:
+                self.fail(409, "SHOP_UNKNOWN", "Shop này chưa được khai với máy chủ.")
                 return
             n = self.counts(p, limits)
             host = f"http://127.0.0.1:{self.server.server_port}/files"
@@ -311,6 +334,40 @@ class Handler(BaseHTTPRequestHandler):
                      for kind, ext in (("covers", "jpg"), ("images", "jpg"), ("videos", "mp4"))})
         else:
             self.fail(404, "NOT_FOUND")
+
+    def renew(self, acc: dict) -> dict:
+        info = self.state["renew"]
+        return {"renew": {**info, "code": f"GH{acc['id']}"}} if info and acc["plan"] != "admin" else {}
+
+    def shop(self, acc: dict, body: dict) -> None:
+        """Khai shop: gói Thường tối đa 3 shop, tính chung mọi máy (docs/API.md mục 8)."""
+        key, shops = str(body.get("key") or ""), self.state["accounts"][acc["username"]]["shops"]
+        cap = PLANS[acc["plan"]]["limits"]["max_shops"]
+        if not re.fullmatch(r"[\w-]{1,40}", key):
+            self.fail(422, "INVALID_INPUT", "Mã shop không đúng.")
+            return
+        if key not in shops:
+            if cap is not None and len(shops) >= cap:
+                self.fail(409, "SHOP_LIMIT", f"Gói {PLANS[acc['plan']]['name']} đăng được trên {cap} shop, tài khoản "
+                                             f"đã dùng: {', '.join(shops)}. Liên hệ người bán để đổi shop.", max_shops=cap)
+                return
+            shops.append(key)
+        self.ok({"shop": {"key": key, "name": str(body.get("name") or "")}, "used": len(shops), "max_shops": cap})
+
+    def save_posts(self, acc: dict, posts: list) -> None:
+        device = self.state["tokens"].get(token_key(self.headers.get("Authorization", "").removeprefix("Bearer ")),
+                                          ("", ""))[1]
+        seen = {(p["username"], p["device"], p["ref"]) for p in self.state["posts"]}
+        saved = 0
+        for p in posts[:50]:
+            if (acc["username"], device, p["ref"]) in seen:
+                continue
+            self.state["posts"].append({"id": len(self.state["posts"]) + 1, "username": acc["username"], "device": device,
+                                        "ref": p["ref"], "shop": p.get("shop") or "", "product_id": p.get("product_id"),
+                                        "name": p.get("name") or "", "status": p["status"],
+                                        "message": p.get("message") or "", "at": _in_days(0)})
+            saved += 1
+        self.ok({"saved": saved})
 
     @staticmethod
     def counts(p: dict, limits: dict) -> dict:

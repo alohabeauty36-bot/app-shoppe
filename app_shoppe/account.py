@@ -51,6 +51,7 @@ MESSAGES = {
     "RATE_LIMITED": "Thử quá nhiều lần. Chờ vài phút rồi thử lại.",
     "PLAN_REQUIRED": "Chức năng này cần gói VIP.",
     "NOT_FOUND": "Không tìm thấy dữ liệu trên máy chủ.",
+    "SHOP_LIMIT": "Shop này vượt số shop của gói. Liên hệ người bán để đổi shop hoặc nâng gói.",
 }
 _STATUS_CODES = {401: "TOKEN_INVALID", 404: "NOT_FOUND", 426: "APP_OUTDATED", 429: "RATE_LIMITED"}
 
@@ -181,6 +182,30 @@ class Account:
         return f"còn {days} ngày ({day})" if days else f"hết hạn trong hôm nay ({day})"
 
 
+def parse_renew(d) -> dict | None:
+    """Phần "renew" của /me (docs/API.md mục 2): cách tự gia hạn bằng chuyển khoản. Thiếu hoặc sai thì None."""
+    if not isinstance(d, dict):
+        return None
+    text = {k: str(d.get(k) or "").strip()[:100] for k in ("code", "bank", "account_no", "account_name")}
+    prices = [{"months": p["months"], "amount": p["amount"]} for p in d.get("prices") or []
+              if isinstance(p, dict) and isinstance(p.get("months"), int) and isinstance(p.get("amount"), int)
+              and p["months"] > 0 and p["amount"] > 0]
+    return {**text, "prices": prices} if all(text.values()) and prices else None
+
+
+def money(n: int) -> str:
+    return f"{n:,}".replace(",", ".") + "đ"
+
+
+def renew_lines(info: dict | None) -> list[str]:
+    """Các dòng hướng dẫn chuyển khoản để hiện trong app."""
+    if not info:
+        return []
+    prices = ", ".join(f"{p['months']} tháng {money(p['amount'])}" for p in info["prices"])
+    return [f"Ngân hàng: {info['bank']}", f"Số tài khoản: {info['account_no']}", f"Chủ tài khoản: {info['account_name']}",
+            f"Nội dung chuyển khoản: {info['code']}", f"Số tiền: {prices}"]
+
+
 # ====================================================================== máy
 def _machine_guid() -> str:
     if sys.platform == "win32":
@@ -221,6 +246,7 @@ class ApiClient:
         self.key = key or DeviceKey()       # khóa ký; không truyền thì chỉ dùng được cho phiên đăng nhập bằng client này
         self._clock_offset = 0.0            # chênh lệch với giờ máy chủ, khi đồng hồ máy khách sai
         self.config: dict | None = None     # phần "config" máy chủ trả gần nhất (remote_config.py)
+        self.renew: dict | None = None      # cách tự gia hạn bằng chuyển khoản, None = người bán chưa bật
         self._failures: deque[dict] = deque(maxlen=50)  # lượt gọi không tới được máy chủ, báo lại khi có mạng
         self._session = session
 
@@ -310,12 +336,14 @@ class ApiClient:
         account = Account.from_dict(data.get("account"))
         self.token = token
         self.config = data.get("config")
+        self.renew = parse_renew(data.get("renew"))
         return account
 
     def me(self) -> Account:
         data = self.request("GET", "/me")
         account = Account.from_dict(data.get("account"))
         self.config = data.get("config")
+        self.renew = parse_renew(data.get("renew"))
         return account
 
     def logout(self) -> None:
@@ -339,6 +367,24 @@ class ApiClient:
             self._failures.clear()      # máy chủ bản cũ không có API này, hoặc vừa mất mạng lại
             if exc.temporary:
                 self._failures.extend(rows)
+
+    # ---------------------------------------------------------------- shop, lượt đăng (docs/API.md mục 8, 9)
+    def register_shop(self, key: str, name: str) -> dict:
+        """Khai shop sắp đăng. Vượt số shop của gói: ApiError SHOP_LIMIT."""
+        return self.request("POST", "/shops", body={"key": key, "name": name[:100]})
+
+    def report_posts(self, posts: list[dict]) -> int:
+        """Gửi kết quả các lượt đăng (tối đa 50). Trả về số lượt máy chủ ghi mới."""
+        data = self.request("POST", "/posts", body={"posts": posts})
+        saved = data.get("saved")
+        return saved if isinstance(saved, int) else 0
+
+    def posts_since(self, since: int) -> tuple[list[dict], int, bool]:
+        """Lượt đăng của mọi máy trong tài khoản, sau mốc ``since``: (danh sách, mốc mới, còn nữa không)."""
+        data = self.request("GET", "/posts", params={"since": since})
+        items = [x for x in data.get("items") or [] if isinstance(x, dict)]
+        nxt = data.get("next")
+        return items, nxt if isinstance(nxt, int) and nxt >= since else since, data.get("more") is True
 
     def latest_app(self) -> dict:
         return self.request("GET", "/app/latest", auth=False)

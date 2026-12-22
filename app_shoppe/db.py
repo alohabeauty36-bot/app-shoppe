@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +29,8 @@ CREATE TABLE IF NOT EXISTS profiles (
     note            TEXT NOT NULL DEFAULT '',
     folder          TEXT NOT NULL DEFAULT '',
     frame_path      TEXT NOT NULL DEFAULT '',
+    shop_key        TEXT NOT NULL DEFAULT '',   -- mã người dùng Shopee đọc từ cookie lúc đăng (khai với máy chủ)
+    shop_ok         TEXT NOT NULL DEFAULT '',   -- lần cuối máy chủ cho đăng shop có mã shop_key, '' = chưa
     created_at      TEXT NOT NULL,
     last_opened_at  TEXT NOT NULL DEFAULT '',
     check_ok        INTEGER,            -- NULL: chưa kiểm tra, 1: sống, 0: lỗi
@@ -126,6 +129,16 @@ CREATE TABLE IF NOT EXISTS shop_health (
     screenshot   TEXT NOT NULL DEFAULT '',
     debug_file   TEXT NOT NULL DEFAULT ''
 );
+-- Kết quả lượt đăng chờ gửi cho máy chủ (docs/API.md mục 9). Gửi xong thì xóa; mất mạng thì giữ lại gửi sau
+CREATE TABLE IF NOT EXISTS post_reports (
+    ref          TEXT PRIMARY KEY,   -- mã lượt + giờ chạy: mỗi lần chạy một dòng, gửi lại không bị đếm hai lần
+    shop         TEXT NOT NULL DEFAULT '',
+    product_remote TEXT NOT NULL DEFAULT '',
+    name         TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL,      -- posted | exists | failed
+    message      TEXT NOT NULL DEFAULT '',
+    at           REAL NOT NULL       -- giờ Unix lúc có kết quả
+);
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -185,7 +198,9 @@ JOB_SCHEDULED = "Chờ đến giờ"   # đăng theo nhịp: chưa tới giờ c
 SHOP_POSTED = "posted"
 SHOP_EXISTS = "exists"
 SHOP_STATUS_TEXT = {SHOP_POSTED: "Đã đăng", SHOP_EXISTS: "Có sẵn trên shop"}
+# Trạng thái lượt -> kết quả gửi máy chủ (docs/API.md mục 9). Đóng tab, hủy: không gửi
 LOG_FILE = "nhat_ky_dang.csv"
+REPORT_STATUS = {JOB_SAVED: "posted", JOB_EXISTS: "exists", JOB_ERROR: "failed"}
 JOB_ACTIVE = (JOB_WAITING, JOB_OPENING, JOB_FILLING, JOB_NEED_CATEGORY, JOB_FILLED)
 JOB_UNFINISHED = JOB_ACTIVE + (JOB_SCHEDULED,)   # không xóa khi "Xóa lịch sử đã xong"
 
@@ -259,6 +274,7 @@ class Database:
         self.conn = sqlite3.connect(self.path, check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.locked_settings: frozenset[str] = frozenset()     # mục người bán bắt buộc (remote_config.py)
+        self.report_posts = False       # có tài khoản phần mềm: giữ kết quả lượt đăng để gửi máy chủ
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
         self._migrate()
@@ -281,6 +297,8 @@ class Database:
             ("products", "remote_id", "TEXT NOT NULL DEFAULT ''"),
             ("products", "remote_data", "TEXT NOT NULL DEFAULT ''"),
             ("profiles", "frame_path", "TEXT NOT NULL DEFAULT ''"),
+            ("profiles", "shop_key", "TEXT NOT NULL DEFAULT ''"),
+            ("profiles", "shop_ok", "TEXT NOT NULL DEFAULT ''"),
             ("post_jobs", "scheduled_at", "TEXT NOT NULL DEFAULT ''"),
             ("post_jobs", "started_at", "TEXT NOT NULL DEFAULT ''"),
             ("post_jobs", "options", "TEXT NOT NULL DEFAULT ''"),
@@ -618,6 +636,90 @@ class Database:
                 self.record_shop_post(row["product_id"], row["profile_id"], row["product_name"],
                                       row["profile_name"], SHOP_POSTED if status == JOB_SAVED else SHOP_EXISTS,
                                       job_id, message)
+        if self.report_posts and status in REPORT_STATUS:
+            self.queue_post_report(job_id, REPORT_STATUS[status], message)
+
+    # ---------------- báo lượt đăng cho máy chủ, shop đã khai ----------------
+    def queue_post_report(self, job_id: int, status: str, message: str = "") -> None:
+        with self._lock:
+            row = self.conn.execute(
+                "SELECT j.id, j.product_name, j.started_at, j.created_at, p.remote_id, f.shop_key FROM post_jobs j "
+                "LEFT JOIN products p ON p.id=j.product_id LEFT JOIN profiles f ON f.id=j.profile_id WHERE j.id=?",
+                (job_id,)).fetchone()
+            if row is None:
+                return
+            # Mỗi lần chạy (kể cả Đăng lại) một mã riêng; cùng một lần chạy thì kết quả đầu tiên được giữ
+            run = "".join(ch for ch in (row["started_at"] or row["created_at"]) if ch.isdigit())
+            self.conn.execute(
+                "INSERT OR IGNORE INTO post_reports (ref, shop, product_remote, name, status, message, at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (f"{job_id}.{run}", row["shop_key"] or "", row["remote_id"] or "", row["product_name"] or "",
+                 status, message[:300], time.time()))
+            self.conn.commit()
+
+    def pending_post_reports(self, limit: int = 50) -> list[sqlite3.Row]:
+        with self._lock:
+            # Máy chủ chỉ nhận lượt trong 30 ngày
+            self.conn.execute("DELETE FROM post_reports WHERE at<?", (time.time() - 29 * 86400,))
+            return self.conn.execute("SELECT * FROM post_reports ORDER BY at LIMIT ?", (limit,)).fetchall()
+
+    def drop_post_reports(self, refs: list[str]) -> None:
+        with self._lock:
+            self.conn.executemany("DELETE FROM post_reports WHERE ref=?", [(r,) for r in refs])
+            self.conn.commit()
+
+    def drop_all_post_reports(self) -> None:
+        with self._lock:
+            self.conn.execute("DELETE FROM post_reports")
+            self.conn.commit()
+
+    def reset_shop_marks(self) -> None:
+        """Bỏ dấu "máy chủ đã cho đăng" của mọi shop (đổi tài khoản phần mềm)."""
+        with self._lock:
+            self.conn.execute("UPDATE profiles SET shop_ok=''")
+            self.conn.commit()
+
+    def set_profile_shop(self, profile_id: int, key: str, ok: bool) -> None:
+        """Mã shop Shopee của profile; ok = máy chủ vừa cho đăng shop này."""
+        with self._lock:
+            self.conn.execute("UPDATE profiles SET shop_key=?, shop_ok=? WHERE id=?",
+                              (key, now_text() if ok else "", profile_id))
+            self.conn.commit()
+
+    def profile_shop(self, profile_id: int) -> tuple[str, str]:
+        """(mã shop, lần cuối máy chủ cho đăng)."""
+        with self._lock:
+            row = self.conn.execute("SELECT shop_key, shop_ok FROM profiles WHERE id=?", (profile_id,)).fetchone()
+        return (row["shop_key"], row["shop_ok"]) if row else ("", "")
+
+    def any_allowed_shop(self) -> str:
+        """Mã một shop máy chủ đã cho đăng gần nhất, '' = chưa có (dùng khi xem thử ảnh kho)."""
+        with self._lock:
+            row = self.conn.execute("SELECT shop_key FROM profiles WHERE shop_key<>'' AND shop_ok<>'' "
+                                    "ORDER BY shop_ok DESC LIMIT 1").fetchone()
+        return row["shop_key"] if row else ""
+
+    def merge_remote_posts(self, items: list[dict]) -> int:
+        """Lượt đăng từ máy khác cùng tài khoản: đánh dấu sản phẩm kho đã có trên shop (theo mã shop). Trả về số dòng mới."""
+        with self._lock:
+            profiles: dict[str, list[sqlite3.Row]] = {}
+            for r in self.conn.execute("SELECT id, name, shop_key FROM profiles WHERE shop_key<>''"):
+                profiles.setdefault(r["shop_key"], []).append(r)
+            products = {r["remote_id"]: r for r in self.conn.execute("SELECT id, name, remote_id FROM products "
+                                                                         "WHERE remote_id<>''")}
+            have = {(r[0], r[1]) for r in self.conn.execute("SELECT product_id, profile_id FROM shop_posts")}
+        added = 0
+        for item in items:
+            product = products.get(str(item.get("product_id") or ""))
+            status = SHOP_POSTED if item.get("status") == "posted" else SHOP_EXISTS
+            for profile in profiles.get(str(item.get("shop") or ""), []) if product else []:
+                if (product["id"], profile["id"]) in have:
+                    continue
+                have.add((product["id"], profile["id"]))
+                self.record_shop_post(product["id"], profile["id"], str(item.get("name") or product["name"]),
+                                      profile["name"], status, None, "Đăng từ máy khác cùng tài khoản")
+                added += 1
+        return added
 
     # ---------------- nhật ký sản phẩm trên từng shop ----------------
     def log_path(self) -> Path | None:

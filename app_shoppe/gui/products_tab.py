@@ -551,7 +551,9 @@ class ProductsTab(QWidget):
                 return
             client, limits = ctl.client, ctl.limits
 
+            shop = self.db.any_allowed_shop()     # máy chủ chỉ đưa ảnh kho cho shop đã khai
+
             def load(cancelled):
-                return library.prepare(client, product, limits, cancelled=cancelled, with_video=False).plan
+                return library.prepare(client, product, limits, cancelled=cancelled, with_video=False, shop=shop).plan
 
         ImagePreviewDialog(self, product, profiles, load).exec()
